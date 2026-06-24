@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:math' as math;
 
 import 'package:archive/archive_io.dart';
@@ -426,12 +427,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // The check is intentionally wide — duration may briefly read zero right
     // after a playlist advance inside PiP (media_kit events are async), so we
     // also pass when the player is actively playing or has a non-zero position.
-    final _alreadyLoaded = _loadedVideoId != null &&
+    final alreadyLoaded = _loadedVideoId != null &&
         _loadedVideoId == widget.video?.id &&
         (widget.player.state.duration > Duration.zero ||
             widget.player.state.playing ||
             widget.player.state.position > Duration.zero);
-    if (_alreadyLoaded) {
+    if (alreadyLoaded) {
       _position = widget.player.state.position;
       _duration = widget.player.state.duration;
       _isLoading = false;
@@ -959,7 +960,7 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write(
     if (video == null) return;
 
     // Pre-fill the search box with a cleaned version of the video title.
-    final query = _cleanSubtitleQuery(video.displayName ?? video.fileName ?? '');
+    final query = _cleanSubtitleQuery(video.displayName);
 
     final path = await showDialog<String>(
       context: context,

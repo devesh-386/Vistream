@@ -1011,11 +1011,11 @@ class _VideoPlayerAppState extends State<VideoPlayerApp> with WindowListener {
 
     // Dedicated hardware keys — act immediately, no multi-tap delay.
     if (key == LogicalKeyboardKey.mediaTrackNext) {
-      if (_hasNext) _playNext(keepView: inPip); else _pipSeekBy(10);
+      if (_hasNext) { _playNext(keepView: inPip); } else { _pipSeekBy(10); }
       return true;
     }
     if (key == LogicalKeyboardKey.mediaTrackPrevious) {
-      if (_hasPrevious) _playPrevious(keepView: inPip); else _pipSeekBy(-10);
+      if (_hasPrevious) { _playPrevious(keepView: inPip); } else { _pipSeekBy(-10); }
       return true;
     }
     if (key == LogicalKeyboardKey.mediaStop) {
@@ -1043,7 +1043,7 @@ class _VideoPlayerAppState extends State<VideoPlayerApp> with WindowListener {
         if (taps == 1) {
           _player?.playOrPause();
         } else if (taps == 2) {
-          if (_hasNext) _playNext(keepView: inPip); else _pipSeekBy(10);
+          if (_hasNext) { _playNext(keepView: inPip); } else { _pipSeekBy(10); }
         } else {
           // 3+ taps → go back
           if (_hasPrevious) {

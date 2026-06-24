@@ -1,4 +1,4 @@
-import 'package:vistream/screens/screen_shared.dart' show AppThemeMode;
+import '../screens/screen_shared.dart' show AppThemeMode;
 
 class PlaybackSettings {
   PlaybackSettings({
