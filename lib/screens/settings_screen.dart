@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import '../models/playback_settings.dart';
@@ -112,6 +115,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               playbackSettings: widget.playbackSettings,
                               onSettingsChanged: widget.onPlaybackSettingsChanged,
                             ),
+                            const SizedBox(height: 20),
+                            _SubtitlesSection(
+                              playbackSettings: widget.playbackSettings,
+                              onSettingsChanged: widget.onPlaybackSettingsChanged,
+                            ),
                           ],
                         ),
                       ),
@@ -147,6 +155,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                     const SizedBox(height: 20),
                     _PlaybackSection(
+                      playbackSettings: widget.playbackSettings,
+                      onSettingsChanged: widget.onPlaybackSettingsChanged,
+                    ),
+                    const SizedBox(height: 20),
+                    _SubtitlesSection(
                       playbackSettings: widget.playbackSettings,
                       onSettingsChanged: widget.onPlaybackSettingsChanged,
                     ),
@@ -367,6 +380,222 @@ class _PlaybackSection extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _SubtitlesSection extends StatefulWidget {
+  const _SubtitlesSection({
+    required this.playbackSettings,
+    required this.onSettingsChanged,
+  });
+
+  final PlaybackSettings playbackSettings;
+  final ValueChanged<PlaybackSettings> onSettingsChanged;
+
+  @override
+  State<_SubtitlesSection> createState() => _SubtitlesSectionState();
+}
+
+class _SubtitlesSectionState extends State<_SubtitlesSection> {
+  late final TextEditingController _keyCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _keyCtrl = TextEditingController(
+      text: widget.playbackSettings.openSubtitlesApiKey ?? '',
+    );
+  }
+
+  @override
+  void dispose() {
+    _keyCtrl.dispose();
+    super.dispose();
+  }
+
+  void _saveKey() {
+    widget.onSettingsChanged(
+      widget.playbackSettings.copyWith(
+        openSubtitlesApiKey: _keyCtrl.text.trim(),
+      ),
+    );
+    showAppSnackBar(context, 'OpenSubtitles key saved');
+  }
+
+  void _openGuide() {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => const _OpenSubtitlesKeyGuideDialog(),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return _SettingsSection(
+      title: 'Online Subtitles',
+      icon: Icons.subtitles_outlined,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'OpenSubtitles API key',
+            style: theme.textTheme.labelLarge?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 6),
+          TextField(
+            controller: _keyCtrl,
+            obscureText: true,
+            decoration: InputDecoration(
+              hintText: 'Paste your free key here',
+              isDense: true,
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+              suffixIcon: IconButton(
+                icon: const Icon(Icons.save_outlined, size: 18),
+                tooltip: 'Save',
+                onPressed: _saveKey,
+              ),
+            ),
+            onSubmitted: (_) => _saveKey(),
+          ),
+          const SizedBox(height: 8),
+          TextButton.icon(
+            onPressed: _openGuide,
+            icon: const Icon(Icons.help_outline, size: 16),
+            label: const Text('How to get a free key →'),
+            style: TextButton.styleFrom(
+              padding: EdgeInsets.zero,
+              foregroundColor: kPrimaryColor,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Without a key, subtitle search still works but uses a rate-limited '
+            'legacy endpoint.',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+              fontStyle: FontStyle.italic,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Step-by-step modal for grabbing a free OpenSubtitles.com API key — mirrors
+/// the "How to get a free key" guide used for the Gemini key in the Fitness
+/// AI app's Settings screen.
+class _OpenSubtitlesKeyGuideDialog extends StatelessWidget {
+  const _OpenSubtitlesKeyGuideDialog();
+
+  static const _steps = [
+    'Tap "Open OpenSubtitles" below.',
+    'Sign in or create a free account.',
+    'Go to Consumers → "New API Consumer".',
+    'Give it any name (e.g. "ViStream") and submit.',
+    'Copy the API Key shown on the consumer page.',
+    'Come back here and paste it in the API key box.',
+  ];
+
+  Future<void> _openBrowser(BuildContext context) async {
+    try {
+      await Process.run('cmd', ['/c', 'start', '', 'https://www.opensubtitles.com/en/consumers']);
+    } catch (_) {
+      if (context.mounted) {
+        showAppSnackBar(context, "Couldn't open the browser — visit opensubtitles.com/en/consumers manually.");
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: Colors.grey[900],
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Padding(
+          padding: const EdgeInsets.all(22),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Get your free OpenSubtitles key',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 19,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                "It's 100% free — no card, no charges. Takes about a minute.",
+                style: TextStyle(color: Colors.white54, fontSize: 13, height: 1.4),
+              ),
+              const SizedBox(height: 16),
+              ..._steps.asMap().entries.map((entry) {
+                final i = entry.key;
+                final step = entry.value;
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        width: 22,
+                        height: 22,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: kPrimaryColor.withValues(alpha: 0.15),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Text(
+                          '${i + 1}',
+                          style: const TextStyle(
+                            color: kPrimaryColor,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          step,
+                          style: const TextStyle(color: Colors.white70, fontSize: 13, height: 1.4),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: () => _openBrowser(context),
+                  icon: const Icon(Icons.open_in_new, size: 16),
+                  label: const Text('Open OpenSubtitles'),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.center,
+                child: TextButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('Done', style: TextStyle(color: Colors.white54)),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -699,10 +928,29 @@ class _CacheControlWidget extends StatefulWidget {
 class _CacheControlWidgetState extends State<_CacheControlWidget> {
   late Map<String, int> _cacheStats;
 
+  /// Keeps the counts live while the screen sits open — background resolves,
+  /// playlist streaming and prewarming all grow the caches. getCacheStats() is
+  /// two in-memory map-length reads, so a light poll is safe; it only repaints
+  /// when a count actually changed.
+  Timer? _statsTicker;
+
   @override
   void initState() {
     super.initState();
     _updateCacheStats();
+    _statsTicker = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (!mounted) return;
+      final fresh = YtDlpService.getCacheStats();
+      final changed = fresh.entries
+          .any((e) => _cacheStats[e.key] != e.value);
+      if (changed) setState(() => _cacheStats = fresh);
+    });
+  }
+
+  @override
+  void dispose() {
+    _statsTicker?.cancel();
+    super.dispose();
   }
 
   void _updateCacheStats() {

@@ -1,11 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:math' as math;
 
-import 'package:archive/archive_io.dart';
-
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
@@ -15,6 +13,7 @@ import 'package:window_manager/window_manager.dart';
 import '../models/db_models.dart' show PlaybackPrefsRow;
 import '../models/playback_settings.dart';
 import '../repositories/library_store.dart';
+import '../services/opensubtitles_service.dart';
 import '../services/ytdlp_service.dart';
 import 'playlists_screen.dart' show showAddToPlaylistDialog;
 import 'screen_shared.dart';
@@ -43,8 +42,130 @@ const Map<String, String> kAspectRatios = {
 /// is logarithmic (log2 of the factor).
 const List<double> kZoomLevels = [1.0, 1.25, 1.5, 2.0, 3.0, 4.0];
 
+/// Formats a [Duration] as a clock string: `1:02:03` (h:mm:ss) or `2:03` (m:ss).
+String formatClock(Duration d) {
+  final hours = d.inHours;
+  final minutes = d.inMinutes.remainder(60);
+  final seconds = d.inSeconds.remainder(60);
+  if (hours > 0) {
+    return '$hours:${minutes.toString().padLeft(2, '0')}:'
+        '${seconds.toString().padLeft(2, '0')}';
+  }
+  return '$minutes:${seconds.toString().padLeft(2, '0')}';
+}
+
 String zoomLabel(double z) =>
     '${z.toString().replaceFirst(RegExp(r'\.0$'), '')}x';
+
+/// A playback failure translated for humans: a short [title], an actionable
+/// [hint], and the raw technical [detail] — kept because users report bugs
+/// with it, but rendered smaller in the overlay so it never shouts.
+class FriendlyError {
+  const FriendlyError(this.title, this.hint, [this.detail]);
+  final String title;
+  final String hint;
+  final String? detail;
+
+  /// Composed for the `_loadError` convention the overlay renders: line 1 is
+  /// the title, following lines the hint, and a blank line separates the
+  /// technical-detail block that draws in the smallest tier.
+  String get overlayText =>
+      detail == null ? '$title\n$hint' : '$title\n$hint\n\n$detail';
+}
+
+/// Maps a raw yt-dlp / mpv / Dart error string to plain language. Match order
+/// matters: site-policy messages (private, age, region…) are checked before
+/// generic HTTP / network patterns because yt-dlp often includes both (e.g. a
+/// private video also surfaces as a 403).
+FriendlyError friendlyPlaybackError(String raw) {
+  final trimmed = raw.trim();
+  // Raw yt-dlp stderr can run long — clamp so the overlay stays readable.
+  final detail =
+      trimmed.length > 200 ? '${trimmed.substring(0, 200)}…' : trimmed;
+  final lower = trimmed.toLowerCase();
+
+  // --- Site-policy failures (most specific text first) ---
+  if (lower.contains('sign in to confirm your age') ||
+      lower.contains('age-restricted') ||
+      lower.contains('age restricted')) {
+    return FriendlyError(
+        'This video is age-restricted.',
+        'Age-restricted videos need a signed-in account and can’t be played here.',
+        detail);
+  }
+  if (lower.contains('private video')) {
+    return FriendlyError('This video is private.',
+        'Only people the uploader allows can watch it.', detail);
+  }
+  if (lower.contains('members-only') || lower.contains('join this channel')) {
+    return FriendlyError('This video is for channel members only.',
+        'It needs a paid channel membership to watch.', detail);
+  }
+  if (lower.contains('not available in your country') ||
+      lower.contains('geo restricted') ||
+      lower.contains('geo-restricted')) {
+    return FriendlyError('This video isn’t available in your region.',
+        'The uploader or platform has blocked it here.', detail);
+  }
+  if (lower.contains('video unavailable') ||
+      lower.contains('has been removed') ||
+      lower.contains('no longer available') ||
+      lower.contains('account associated with this video has been terminated')) {
+    return FriendlyError('This video is no longer available.',
+        'It may have been deleted or taken down. Try another video.', detail);
+  }
+
+  // --- HTTP-level failures (word-boundary regex: a bare contains('403')
+  // would false-match digits inside stream URLs echoed in the error) ---
+  if (RegExp(r'\b403\b').hasMatch(lower) || lower.contains('forbidden')) {
+    return FriendlyError('The stream link was blocked or has expired.',
+        'Retry — a fresh link usually fixes this.', detail);
+  }
+  if (RegExp(r'\b404\b').hasMatch(lower) || lower.contains('not found')) {
+    return FriendlyError('The video could not be found.',
+        'The link may be wrong, or the video was removed.', detail);
+  }
+  if (RegExp(r'\b429\b').hasMatch(lower) ||
+      lower.contains('too many requests')) {
+    return FriendlyError('The site is limiting requests right now.',
+        'Wait a minute, then retry.', detail);
+  }
+
+  // --- Network / transport failures (DNS before timeout: a DNS failure
+  // message can also mention a timeout) ---
+  if (lower.contains('getaddrinfo') ||
+      lower.contains('failed to resolve') ||
+      lower.contains('unable to download webpage') ||
+      lower.contains('network is unreachable') ||
+      lower.contains('no address associated')) {
+    return FriendlyError('No internet connection.',
+        'Check your network, then retry.', detail);
+  }
+  if (lower.contains('timed out') || lower.contains('timeout')) {
+    return FriendlyError('The connection timed out.',
+        'The network or the site is slow right now — retry in a moment.',
+        detail);
+  }
+
+  // --- Player / format failures ---
+  if (lower.contains('unsupported url')) {
+    return FriendlyError('This link isn’t supported.',
+        'Paste a direct link to a video, short, or playlist.', detail);
+  }
+  if (lower.contains('no decoder') || lower.contains('unsupported codec')) {
+    return FriendlyError('This video format isn’t supported.',
+        'The codec can’t be decoded on this device.', detail);
+  }
+  if (lower.contains('hls')) {
+    return FriendlyError('The stream had a problem.',
+        'Live/HLS streams can drop out — retry to reconnect.', detail);
+  }
+
+  // Nothing matched — stay friendly, keep the raw text (smaller) because
+  // user debugging matters.
+  return FriendlyError('Couldn’t play this video.',
+      'Retry usually fixes temporary stream problems.', detail);
+}
 
 /// Compact chip label: 1.0 → "1x", 1.5 → "1.5x", 2.0 → "2x".
 String speedLabelShort(double s) =>
@@ -165,8 +286,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   final bool _isPiP = false;
   double _volume = 75;
   double _brightness = 0.8;
-  // Every video starts at 1x. Speed is a per-video control and is never
-  // persisted or carried over to the next video.
+  // Session-sticky playback rate: the chosen speed carries over to the next
+  // video within the session (Next/Previous/sidebar) so the user doesn't have
+  // to re-set it each time. Not persisted across app restarts — starts at 1x.
   double _playbackSpeed = 1.0;
   // Per-video subtitle/audio preferences (Tasks 16 & 14). Restored after the
   // media opens and persisted whenever the user changes a track or the offset.
@@ -193,6 +315,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
   double _zoom = 1.0;
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
+  // Live position mirror for the seek bar / time label. Updated on every mpv
+  // position tick and by the smooth ticker WITHOUT setState, so only the
+  // progress row repaints instead of the whole PlayerScreen tree (Task 1 perf).
+  final ValueNotifier<Duration> _positionNotifier = ValueNotifier(Duration.zero);
   bool _isLoading = false;
   // False until the newly loaded video's frames start flowing. Keeps an opaque
   // black backdrop over the shared video surface so the *previous* video's last
@@ -355,12 +481,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
     });
     _positionSub = widget.player.stream.position.listen((pos) {
       if (mounted) {
-        setState(() {
-          _position = pos;
-          // First real position tick means the new video is decoding — safe to
-          // reveal the surface now (its frame, not the stale previous one).
-          if (pos > Duration.zero) _firstFrameReady = true;
-        });
+        _position = pos;
+        // Progress-only update → scoped repaint via the notifier, no setState.
+        _positionNotifier.value = pos;
+        // First real position tick means the new video is decoding — revealing
+        // the surface IS a genuine one-time state change, so setState here only.
+        if (pos > Duration.zero && !_firstFrameReady) {
+          setState(() => _firstFrameReady = true);
+        }
       }
       // The stream is alive — cancel the failed-start watchdog and reset retries.
       if (pos > Duration.zero) {
@@ -402,7 +530,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (!mounted || !_isPlaying) return;
       final live = widget.player.state.position;
       if (live != _position) {
-        setState(() => _position = live);
+        _position = live;
+        _positionNotifier.value = live; // scoped repaint, no full setState
       }
     });
     // Keep available + selected audio/subtitle tracks current for the menus.
@@ -499,8 +628,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _firstFrameReady = false; // hide the surface until the new frame flows
       _loadError = null;
       _loadingLabel = null;
-      // Every newly loaded video starts at 1x (speed is per-video, not carried).
-      _playbackSpeed = 1.0;
+      // Speed/aspect/zoom are session-sticky and intentionally NOT reset here —
+      // they're re-asserted onto the new file via _reassertPlaybackState().
       _position = Duration.zero;
       _duration = Duration.zero;
     });
@@ -525,6 +654,22 @@ class _PlayerScreenState extends State<PlayerScreen> {
         String? audioUrl;
         if (YtDlpService.needsResolving(path)) {
           if (mounted) setState(() => _loadingLabel = 'Resolving video URL…');
+          // Honest progress feedback while yt-dlp works: no fake percentages —
+          // just the elapsed time, with reassurance that escalates the longer
+          // the resolve takes (cache hits return before the first tick).
+          final resolveStart = DateTime.now();
+          final labelTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+            if (!mounted || _loadingLabel == null) return;
+            final secs = DateTime.now().difference(resolveStart).inSeconds;
+            final label = secs >= 15
+                ? 'Still resolving (${secs}s) — almost there…'
+                : secs >= 6
+                    ? 'Still resolving (${secs}s) — slow network or long video…'
+                    : 'Resolving video URL… ${secs}s';
+            if (label != _loadingLabel) {
+              setState(() => _loadingLabel = label);
+            }
+          });
           try {
             final resolved =
                 await YtDlpService.resolveQuality(path, _maxHeight);
@@ -536,10 +681,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
               setState(() {
                 _isLoading = false;
                 _loadingLabel = null;
-                _loadError = 'Could not resolve video URL.\n${e.message}';
+                // Translate raw yt-dlp stderr into plain language; the raw
+                // text stays visible in the overlay's small detail tier.
+                _loadError = friendlyPlaybackError(e.message).overlayText;
               });
             }
             return;
+          } finally {
+            labelTicker.cancel();
           }
         }
 
@@ -562,7 +711,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
         widget.player.setVolume(_volume);
         await widget.player.play();
-        widget.player.setRate(_playbackSpeed);
+        _reassertPlaybackState();
         await _seekToResume();
         if (mounted) setState(() => _isLoading = false);
         unawaited(_restorePrefs());
@@ -585,7 +734,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         await widget.player.open(Media(path));
         widget.player.setVolume(_volume);
         await widget.player.play();
-        widget.player.setRate(_playbackSpeed);
+        _reassertPlaybackState();
         await _seekToResume();
         if (mounted) setState(() => _isLoading = false);
         unawaited(_restorePrefs());
@@ -607,7 +756,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (mounted) {
         setState(() {
           _isLoading = false;
-          _loadError = 'Failed to load video: $e';
+          _loadError = friendlyPlaybackError(e.toString()).overlayText;
         });
       }
     }
@@ -773,6 +922,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _bufferingSub?.cancel();
     _startWatchdog?.cancel();
     _progressTicker?.cancel();
+    _positionNotifier.dispose();
     // Don't leave the OS window stuck in fullscreen if the player is torn down
     // (e.g. navigating away) while still fullscreen.
     if (_isFullscreen) windowManager.setFullScreen(false);
@@ -812,6 +962,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
   NativePlayer? get _mpv {
     final platform = widget.player.platform;
     return platform is NativePlayer ? platform : null;
+  }
+
+  /// Re-applies the session-sticky playback state (speed, aspect ratio, zoom)
+  /// onto the freshly-opened media. mpv resets rate/aspect/zoom on every new
+  /// file, so without this a chosen speed/aspect/zoom would silently revert on
+  /// Next/Previous or a quality switch (Task 4).
+  void _reassertPlaybackState() {
+    widget.player.setRate(_playbackSpeed);
+    _mpv?.setProperty(
+        'video-aspect-override', kAspectRatios[_aspectRatio] ?? '-1');
+    _mpv?.setProperty(
+        'video-zoom', (math.log(_zoom) / math.ln2).toStringAsFixed(4));
   }
 
   /// Applies a VLC-style aspect-ratio override. 'Default' restores the source
@@ -894,6 +1056,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Future<void> _loadExternalSubtitle() async {
     String path = '';
     try {
+      // Backstop only — the user can take as long as they want browsing;
+      // this guards against the picker process itself deadlocking (e.g. STA
+      // thread issues) rather than rushing a slow human.
       final result = await Process.run('powershell', [
         '-NoProfile',
         '-ExecutionPolicy',
@@ -915,8 +1080,22 @@ $result = $d.ShowDialog($owner)
 $owner.Close()
 if ($result -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.FileName) }
 ''',
-      ]);
+      ]).timeout(const Duration(minutes: 10));
+      if (result.exitCode != 0) {
+        // Non-zero exit with empty output means the script itself failed
+        // (e.g. execution policy blocked on a locked-down machine) — distinct
+        // from the user simply clicking Cancel, which exits 0 with no output.
+        debugPrint('[PlayerScreen] Subtitle picker exited ${result.exitCode}: ${result.stderr}');
+        if (mounted) {
+          showAppSnackBar(context, 'File picker failed to open — check PowerShell script execution is allowed');
+        }
+        return;
+      }
       path = result.stdout.toString().trim();
+    } on TimeoutException {
+      debugPrint('[PlayerScreen] Subtitle picker timed out');
+      if (mounted) showAppSnackBar(context, 'File picker timed out');
+      return;
     } catch (e) {
       debugPrint('[PlayerScreen] Subtitle picker error: $e');
       if (mounted) showAppSnackBar(context, 'Could not open file picker');
@@ -1074,8 +1253,34 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write(
       final match = tracks.audio.where((a) => a.id == _audioTrackId);
       if (match.isNotEmpty) widget.player.setAudioTrack(match.first);
     }
+    if (_subtitleFile != null &&
+        _subtitleFile!.isNotEmpty &&
+        !File(_subtitleFile!).existsSync()) {
+      // Stale reference — most likely a subtitle downloaded before subtitles
+      // were cached permanently (old temp-file path that's since been swept).
+      // Clear it instead of silently failing to apply anything, so the pref
+      // doesn't keep pointing at a dead path forever.
+      debugPrint('[PlayerScreen] Saved subtitle file missing, clearing: $_subtitleFile');
+      _subtitleFile = null;
+      _persistPrefs();
+    }
     if (_subtitleFile != null && _subtitleFile!.isNotEmpty) {
-      await widget.player.setSubtitleTrack(SubtitleTrack.uri(_subtitleFile!));
+      // Use mpv's native `sub-add` (not SubtitleTrack.uri()) so the restored
+      // subtitle registers as a real track in mpv's track list — otherwise it
+      // renders correctly but never appears in the subtitle picker menu, since
+      // that menu is built from `tracks.subtitle` (same reason the manual
+      // load-external/online-search paths use `sub-add` instead of
+      // setSubtitleTrack).
+      final np = _mpv;
+      if (np != null) {
+        try {
+          await np.command(['sub-add', _subtitleFile!, 'select']);
+        } catch (_) {
+          await widget.player.setSubtitleTrack(SubtitleTrack.uri(_subtitleFile!));
+        }
+      } else {
+        await widget.player.setSubtitleTrack(SubtitleTrack.uri(_subtitleFile!));
+      }
     } else if (_subId != null) {
       final match = tracks.subtitle.where((s) => s.id == _subId);
       if (match.isNotEmpty) widget.player.setSubtitleTrack(match.first);
@@ -1243,12 +1448,6 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write(
     }
   }
 
-  double get _positionFraction {
-    if (_duration.inMilliseconds <= 0) return 0;
-    return (_position.inMilliseconds / _duration.inMilliseconds).clamp(0.0, 1.0);
-  }
-
-  String get _currentTimeLabel => _formatDuration(_position);
   String get _durationLabel {
     if (_duration.inMilliseconds > 0) {
       return _formatDuration(_duration);
@@ -1256,15 +1455,7 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write(
     return _video?.duration ?? '--:--';
   }
 
-  String _formatDuration(Duration d) {
-    final hours = d.inHours;
-    final minutes = d.inMinutes.remainder(60);
-    final seconds = d.inSeconds.remainder(60);
-    if (hours > 0) {
-      return '$hours:${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
-    }
-    return '$minutes:${seconds.toString().padLeft(2, '0')}';
-  }
+  String _formatDuration(Duration d) => formatClock(d);
 
   @override
   Widget build(BuildContext context) {
@@ -1284,8 +1475,8 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write(
             videoReady: _firstFrameReady,
             loadingLabel: _loadingLabel,
             loadError: _loadError,
-            position: _positionFraction,
-            currentTime: _currentTimeLabel,
+            positionListenable: _positionNotifier,
+            totalDuration: _duration,
             duration: _durationLabel,
             isFullscreen: true,
             isPiP: _isPiP,
@@ -1396,8 +1587,8 @@ if ($result -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write(
                       videoReady: _firstFrameReady,
                       loadingLabel: _loadingLabel,
                       loadError: _loadError,
-                      position: _positionFraction,
-                      currentTime: _currentTimeLabel,
+                      positionListenable: _positionNotifier,
+                      totalDuration: _duration,
                       duration: _durationLabel,
                       isFullscreen: false,
                       isPiP: _isPiP,
@@ -1694,8 +1885,8 @@ class _VideoArea extends StatefulWidget {
     required this.videoReady,
     required this.loadingLabel,
     required this.loadError,
-    required this.position,
-    required this.currentTime,
+    required this.positionListenable,
+    required this.totalDuration,
     required this.duration,
     required this.isFullscreen,
     required this.isPiP,
@@ -1748,8 +1939,12 @@ class _VideoArea extends StatefulWidget {
   final bool videoReady;
   final String? loadingLabel;
   final String? loadError;
-  final double position;
-  final String currentTime;
+  /// Live playback position, listened to by only the seek-bar row so a tick
+  /// repaints a handful of widgets instead of the whole player (Task 1 perf).
+  final ValueListenable<Duration> positionListenable;
+
+  /// Total media duration, used to compute the seek fraction. Changes rarely.
+  final Duration totalDuration;
   final String duration;
   final bool isFullscreen;
   final bool isPiP;
@@ -1951,7 +2146,12 @@ class _VideoAreaState extends State<_VideoArea> {
                           ),
                           const SizedBox(height: 16),
                           Builder(builder: (context) {
-                            final parts = widget.loadError!.split('\n');
+                            // A blank line separates the friendly text from the
+                            // raw technical detail (FriendlyError.overlayText).
+                            // The detail draws in the smallest tier: present for
+                            // bug reports, but it never shouts at the user.
+                            final blocks = widget.loadError!.split('\n\n');
+                            final parts = blocks.first.split('\n');
                             return Column(
                               children: [
                                 Text(
@@ -1970,6 +2170,17 @@ class _VideoAreaState extends State<_VideoArea> {
                                     textAlign: TextAlign.center,
                                     style: const TextStyle(
                                         color: Colors.white54, fontSize: 13),
+                                  ),
+                                ],
+                                if (blocks.length > 1) ...[
+                                  const SizedBox(height: 10),
+                                  Text(
+                                    blocks.skip(1).join('\n\n'),
+                                    textAlign: TextAlign.center,
+                                    maxLines: 3,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                        color: Colors.white38, fontSize: 11),
                                   ),
                                 ],
                               ],
@@ -2125,45 +2336,61 @@ class _VideoAreaState extends State<_VideoArea> {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Row(
-                              children: [
-                                Text(
-                                  widget.currentTime,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                ),
-                                Expanded(
-                                  child: SliderTheme(
-                                    data: SliderTheme.of(context).copyWith(
-                                      trackHeight: 4,
-                                      activeTrackColor: kPrimaryColor,
-                                      inactiveTrackColor: Colors.white30,
-                                      thumbColor: kPrimaryColor,
-                                      thumbShape: const RoundSliderThumbShape(
-                                        enabledThumbRadius: 6,
-                                      ),
-                                      overlayShape: const RoundSliderOverlayShape(
-                                        overlayRadius: 12,
+                            // Only this row listens to the live position, so a
+                            // per-tick update repaints the seek bar + time label
+                            // instead of the entire PlayerScreen (Task 1 perf).
+                            ValueListenableBuilder<Duration>(
+                              valueListenable: widget.positionListenable,
+                              builder: (context, pos, _) {
+                                final totalMs =
+                                    widget.totalDuration.inMilliseconds;
+                                final fraction = totalMs <= 0
+                                    ? 0.0
+                                    : (pos.inMilliseconds / totalMs)
+                                        .clamp(0.0, 1.0);
+                                return Row(
+                                  children: [
+                                    Text(
+                                      formatClock(pos),
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w500,
                                       ),
                                     ),
-                                    child: Slider(
-                                      value: widget.position,
-                                      onChanged: widget.onSeek,
+                                    Expanded(
+                                      child: SliderTheme(
+                                        data: SliderTheme.of(context).copyWith(
+                                          trackHeight: 4,
+                                          activeTrackColor: kPrimaryColor,
+                                          inactiveTrackColor: Colors.white30,
+                                          thumbColor: kPrimaryColor,
+                                          thumbShape:
+                                              const RoundSliderThumbShape(
+                                            enabledThumbRadius: 6,
+                                          ),
+                                          overlayShape:
+                                              const RoundSliderOverlayShape(
+                                            overlayRadius: 12,
+                                          ),
+                                        ),
+                                        child: Slider(
+                                          value: fraction,
+                                          onChanged: widget.onSeek,
+                                        ),
+                                      ),
                                     ),
-                                  ),
-                                ),
-                                Text(
-                                  widget.duration,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                ),
-                              ],
+                                    Text(
+                                      widget.duration,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ],
+                                );
+                              },
                             ),
                             const SizedBox(height: 8),
                             Row(
@@ -3198,28 +3425,9 @@ class _ActionButtonState extends State<_ActionButton> {
 
 // ── Online subtitle search ──────────────────────────────────────────────────
 
-/// A single result from the OpenSubtitles search API.
-class _SubResult {
-  const _SubResult({
-    required this.id,
-    required this.fileName,
-    required this.language,
-    required this.langCode,
-    required this.zipUrl,
-    required this.format,
-    required this.downloads,
-  });
-  final String id;
-  final String fileName;
-  final String language;
-  final String langCode;
-  final String zipUrl;
-  final String format;
-  final int downloads;
-}
-
-/// Searches OpenSubtitles.org by title and downloads the chosen subtitle to a
-/// temp file, returning the local path. Pops null on cancel.
+/// Searches OpenSubtitles by title and downloads the chosen subtitle to a
+/// permanently-cached local file, returning its path. Pops null on cancel.
+/// See [OpenSubtitlesService] for the actual search/download/cache logic.
 class _OnlineSubtitleSearchDialog extends StatefulWidget {
   const _OnlineSubtitleSearchDialog({required this.initialQuery});
   final String initialQuery;
@@ -3233,10 +3441,10 @@ class _OnlineSubtitleSearchDialogState
     extends State<_OnlineSubtitleSearchDialog> {
   late final TextEditingController _ctrl;
   String _langFilter = 'all';
-  List<_SubResult> _results = [];
+  List<SubtitleResult> _results = [];
   bool _searching = false;
   String? _searchError;
-  String? _downloading; // id of subtitle being downloaded
+  String? _downloading; // fileId of subtitle being downloaded
 
   static const _languages = <String, String>{
     'all': 'All Languages',
@@ -3280,7 +3488,8 @@ class _OnlineSubtitleSearchDialogState
       _results = [];
     });
     try {
-      final results = await _fetchSubtitles(q, _langFilter);
+      final results = await OpenSubtitlesService.instance
+          .search(q, langCode: _langFilter == 'all' ? null : _langFilter);
       if (!mounted) return;
       setState(() {
         _results = results;
@@ -3296,88 +3505,10 @@ class _OnlineSubtitleSearchDialogState
     }
   }
 
-  /// Queries rest.opensubtitles.org (free, no API key required for search).
-  static Future<List<_SubResult>> _fetchSubtitles(
-      String query, String langId) async {
-    final encoded = Uri.encodeComponent(query);
-    final lang = langId == 'all' ? 'all' : langId;
-    final uri = Uri.parse(
-        'https://rest.opensubtitles.org/search/query-$encoded/sublanguageid-$lang');
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 10);
+  Future<void> _pick(SubtitleResult sub) async {
+    setState(() => _downloading = sub.fileId);
     try {
-      final req = await client.getUrl(uri);
-      req.headers.set('X-User-Agent', 'TemporaryUserAgent');
-      req.headers.set('Accept', 'application/json');
-      final res = await req.close().timeout(const Duration(seconds: 15));
-      if (res.statusCode != 200) return [];
-      final body = await res
-          .transform(const Utf8Decoder(allowMalformed: true))
-          .join();
-      final data = jsonDecode(body);
-      if (data is! List) return [];
-      final items = data
-          .cast<Map<String, dynamic>>()
-          .map((m) => _SubResult(
-                id: m['IDSubtitleFile'] as String? ?? '',
-                fileName: m['SubFileName'] as String? ?? '',
-                language: m['LanguageName'] as String? ?? '',
-                langCode: m['SubLanguageID'] as String? ?? '',
-                zipUrl: m['ZipDownloadLink'] as String? ?? '',
-                format: (m['SubFormat'] as String? ?? 'srt').toLowerCase(),
-                downloads: int.tryParse(
-                        m['SubDownloadsCnt'] as String? ?? '0') ??
-                    0,
-              ))
-          .where((r) => r.zipUrl.isNotEmpty)
-          .toList()
-        ..sort((a, b) => b.downloads.compareTo(a.downloads));
-      return items.take(100).toList();
-    } finally {
-      client.close();
-    }
-  }
-
-  /// Downloads the zip from OpenSubtitles and extracts the subtitle file.
-  static Future<String?> _downloadSub(_SubResult sub) async {
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 10);
-    try {
-      final req = await client.getUrl(Uri.parse(sub.zipUrl));
-      req.headers.set('X-User-Agent', 'TemporaryUserAgent');
-      final res = await req.close().timeout(const Duration(seconds: 30));
-      if (res.statusCode != 200) return null;
-
-      final builder = BytesBuilder();
-      await for (final chunk in res) {
-        builder.add(chunk);
-      }
-      final bytes = builder.takeBytes();
-
-      // The response is a zip; extract the first subtitle file inside.
-      final archive = ZipDecoder().decodeBytes(bytes);
-      const exts = {'.srt', '.vtt', '.ass', '.ssa', '.sub'};
-      for (final file in archive) {
-        if (!file.isFile) continue;
-        final lower = file.name.toLowerCase();
-        if (exts.any(lower.endsWith)) {
-          final ext = lower.contains('.') ? '.${lower.split('.').last}' : '.srt';
-          final outPath =
-              '${Directory.systemTemp.path}/vistream_sub_${sub.id}$ext';
-          File(outPath).writeAsBytesSync(file.content as List<int>);
-          return outPath;
-        }
-      }
-      return null;
-    } finally {
-      client.close();
-    }
-  }
-
-  Future<void> _pick(_SubResult sub) async {
-    setState(() => _downloading = sub.id);
-    try {
-      final path = await _downloadSub(sub);
+      final path = await OpenSubtitlesService.instance.download(sub);
       if (!mounted) return;
       if (path != null) {
         Navigator.of(context).pop(path);
@@ -3387,11 +3518,18 @@ class _OnlineSubtitleSearchDialogState
           _searchError = 'Download failed. Try another result.';
         });
       }
-    } catch (_) {
+    } on SubtitleDownloadException catch (e) {
       if (mounted) {
         setState(() {
           _downloading = null;
-          _searchError = 'Download failed. Try another result.';
+          _searchError = e.message;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _downloading = null;
+          _searchError = 'Download failed: $e';
         });
       }
     }
@@ -3500,7 +3638,7 @@ class _OnlineSubtitleSearchDialogState
                       const Divider(color: Colors.white10, height: 1),
                   itemBuilder: (ctx, i) {
                     final sub = _results[i];
-                    final busy = _downloading == sub.id;
+                    final busy = _downloading == sub.fileId;
                     return ListTile(
                       dense: true,
                       title: Text(

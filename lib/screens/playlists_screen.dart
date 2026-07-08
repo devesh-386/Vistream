@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
 
 import '../models/db_models.dart';
 import '../repositories/app_repositories.dart';
@@ -100,7 +102,7 @@ class _AddToPlaylistDialogState extends State<_AddToPlaylistDialog> {
       } else {
         playlistId = _selectedId!;
       }
-      await widget.repository.addVideoToPlaylist(
+      final added = await widget.repository.addVideoToPlaylist(
         playlistId,
         sourceKey: widget.sourceKey,
         title: widget.title,
@@ -108,7 +110,10 @@ class _AddToPlaylistDialogState extends State<_AddToPlaylistDialog> {
       );
       if (!mounted) return;
       Navigator.pop(context);
-      showAppSnackBar(context, 'Added to playlist');
+      showAppSnackBar(
+        context,
+        added ? 'Added to playlist' : 'Already in that playlist',
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -118,6 +123,183 @@ class _AddToPlaylistDialogState extends State<_AddToPlaylistDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       title: const Text('Add to Playlist'),
+      content: SizedBox(
+        width: 360,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (widget.existing.isNotEmpty && !_creatingNew) ...[
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 240),
+                child: ListView(
+                  shrinkWrap: true,
+                  children: widget.existing.map((p) {
+                    final selected = p.id == _selectedId;
+                    return ListTile(
+                      dense: true,
+                      leading: Icon(
+                        selected
+                            ? Icons.radio_button_checked
+                            : Icons.radio_button_unchecked,
+                        color: selected ? kPrimaryColor : null,
+                      ),
+                      title: Text(p.title),
+                      subtitle: Text('${p.totalVideos ?? 0} videos'),
+                      onTap: () => setState(() => _selectedId = p.id),
+                    );
+                  }).toList(),
+                ),
+              ),
+              const SizedBox(height: 4),
+              TextButton.icon(
+                onPressed: () => setState(() => _creatingNew = true),
+                icon: const Icon(Icons.add, size: 18),
+                label: const Text('Create New Playlist'),
+              ),
+            ] else ...[
+              TextField(
+                controller: _newNameController,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  labelText: 'New playlist name',
+                  border: OutlineInputBorder(),
+                ),
+                onSubmitted: (_) => _confirm(),
+              ),
+              if (widget.existing.isNotEmpty)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: () => setState(() => _creatingNew = false),
+                    child: const Text('Back to existing'),
+                  ),
+                ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _busy ? null : _confirm,
+          child: _busy
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Text('Add'),
+        ),
+      ],
+    );
+  }
+}
+
+/// A video queued for a bulk add — deliberately untyped-as-class (a record)
+/// since it's just three fields carried from either a folder scan or a
+/// multi-select in the library grid.
+typedef PlaylistVideoRef = ({String sourceKey, String title, String? thumbnail});
+
+/// Opens the "Add to Playlist" dialog for a batch of local videos at once —
+/// used by "Add Folder to Playlist" and multi-select in the local library
+/// grid. Same picker UI as [showAddToPlaylistDialog], but adds every video in
+/// [videos] in one shot via [PlaylistRepository.addVideosToPlaylist].
+Future<void> showBulkAddToPlaylistDialog(
+  BuildContext context, {
+  required List<PlaylistVideoRef> videos,
+  PlaylistRepository? repo,
+}) async {
+  if (videos.isEmpty) return;
+  final repository = repo ?? PlaylistRepository();
+  final existing = await repository.listAll(sourceType: PlaylistKind.local);
+  if (!context.mounted) return;
+
+  await showDialog<void>(
+    context: context,
+    builder: (context) => _BulkAddToPlaylistDialog(
+      repository: repository,
+      existing: existing,
+      videos: videos,
+    ),
+  );
+}
+
+class _BulkAddToPlaylistDialog extends StatefulWidget {
+  const _BulkAddToPlaylistDialog({
+    required this.repository,
+    required this.existing,
+    required this.videos,
+  });
+
+  final PlaylistRepository repository;
+  final List<PlaylistRow> existing;
+  final List<PlaylistVideoRef> videos;
+
+  @override
+  State<_BulkAddToPlaylistDialog> createState() => _BulkAddToPlaylistDialogState();
+}
+
+class _BulkAddToPlaylistDialogState extends State<_BulkAddToPlaylistDialog> {
+  int? _selectedId;
+  bool _creatingNew = false;
+  final _newNameController = TextEditingController();
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _creatingNew = widget.existing.isEmpty;
+    if (widget.existing.isNotEmpty) {
+      _selectedId = widget.existing.first.id;
+    }
+  }
+
+  @override
+  void dispose() {
+    _newNameController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _confirm() async {
+    setState(() => _busy = true);
+    try {
+      int playlistId;
+      if (_creatingNew) {
+        final name = _newNameController.text.trim();
+        if (name.isEmpty) {
+          setState(() => _busy = false);
+          return;
+        }
+        final key = 'local:$name:${DateTime.now().millisecondsSinceEpoch}';
+        playlistId =
+            await widget.repository.createLocalPlaylist(name, syntheticKey: key);
+      } else {
+        playlistId = _selectedId!;
+      }
+      final added =
+          await widget.repository.addVideosToPlaylist(playlistId, widget.videos);
+      if (!mounted) return;
+      Navigator.pop(context);
+      final skipped = widget.videos.length - added;
+      showAppSnackBar(
+        context,
+        skipped > 0
+            ? 'Added $added videos ($skipped already in playlist)'
+            : 'Added $added videos to playlist',
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('Add ${widget.videos.length} Videos to Playlist'),
       content: SizedBox(
         width: 360,
         child: Column(
@@ -235,6 +417,7 @@ class _PlaylistsScreenState extends State<PlaylistsScreen>
   List<PlaylistRow> _localPlaylists = [];
   bool _loading = false;
   bool _importing = false;
+  bool _addingFolder = false;
   String? _error;
 
   /// When non-null, the page shows that playlist's detail/manage view instead of
@@ -355,6 +538,116 @@ class _PlaylistsScreenState extends State<PlaylistsScreen>
     await _repo.createLocalPlaylist(name.trim(), syntheticKey: key);
     await _loadPlaylists();
     if (mounted) showAppSnackBar(context, 'Playlist "${name.trim()}" created');
+  }
+
+  /// Video extensions to include when walking a chosen folder (mirrors
+  /// RealLocalVideoScanService's list; kept local since that one's private).
+  static const _videoExtensions = <String>{
+    'mp4', 'mkv', 'avi', 'mov', 'webm', 'flv', 'wmv',
+    'm4v', 'mpg', 'mpeg', '3gp', 'ogv', 'vob',
+    'mts', 'm2ts', 'divx', 'asf', 'rm', 'rmvb',
+  };
+  static const _minVideoFileSizeBytes = 100 * 1024;
+
+  /// Recursively walks [rootPath] for video files — unlike
+  /// `LocalVideoScanService.getVideosInFolder` (top-level only), this is what
+  /// "Add Folder to Playlist" needs so a library organized as
+  /// `Movies/<Title>/<file>` still picks up every video underneath.
+  Future<List<PlaylistVideoRef>> _scanFolderRecursive(String rootPath) async {
+    final refs = <PlaylistVideoRef>[];
+    final dir = Directory(rootPath);
+    if (!dir.existsSync()) return refs;
+    try {
+      await for (final entity in dir.list(recursive: true, followLinks: false)) {
+        if (entity is! File) continue;
+        final ext = p.extension(entity.path).replaceFirst('.', '').toLowerCase();
+        if (!_videoExtensions.contains(ext)) continue;
+        try {
+          if (await entity.length() < _minVideoFileSizeBytes) continue;
+        } catch (_) {
+          continue;
+        }
+        refs.add((
+          sourceKey: entity.path,
+          title: p.basenameWithoutExtension(entity.path),
+          thumbnail: null,
+        ));
+      }
+    } catch (_) {
+      // Permission errors etc. on individual subfolders — return what we got.
+    }
+    return refs;
+  }
+
+  /// Opens a native folder browser out-of-process via PowerShell (the
+  /// in-process file_selector picker crashes the Flutter engine on this
+  /// build — same reason `_loadExternalSubtitle` in player_screen.dart uses
+  /// the same approach), then adds every video found anywhere under the
+  /// chosen folder (including subfolders) to a playlist in one shot.
+  Future<void> _addFolderToPlaylist() async {
+    if (_addingFolder) return;
+    setState(() => _addingFolder = true);
+    try {
+      String path = '';
+      try {
+        // Backstop only — the user can browse as long as they want; this
+        // guards against the picker process itself deadlocking rather than
+        // rushing a slow human.
+        final result = await Process.run('powershell', [
+          '-NoProfile',
+          '-ExecutionPolicy',
+          'Bypass',
+          '-STA',
+          '-Command',
+          r'''
+Add-Type -AssemblyName System.Windows.Forms
+$owner = New-Object System.Windows.Forms.Form
+$owner.TopMost = $true
+$owner.ShowInTaskbar = $false
+$owner.Opacity = 0
+$owner.Show()
+$owner.Activate()
+$d = New-Object System.Windows.Forms.FolderBrowserDialog
+$d.Description = "Select a folder to add to a playlist"
+$result = $d.ShowDialog($owner)
+$owner.Close()
+if ($result -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.SelectedPath) }
+''',
+        ]).timeout(const Duration(minutes: 10));
+        if (result.exitCode != 0) {
+          // Non-zero exit with empty output means the script itself failed
+          // (e.g. execution policy blocked) — distinct from the user simply
+          // clicking Cancel, which exits 0 with no output.
+          debugPrint('[PlaylistsScreen] Folder picker exited ${result.exitCode}: ${result.stderr}');
+          if (mounted) {
+            showAppSnackBar(context, 'Folder picker failed to open — check PowerShell script execution is allowed');
+          }
+          return;
+        }
+        path = result.stdout.toString().trim();
+      } on TimeoutException {
+        debugPrint('[PlaylistsScreen] Folder picker timed out');
+        if (mounted) showAppSnackBar(context, 'Folder picker timed out');
+        return;
+      } catch (e) {
+        debugPrint('[PlaylistsScreen] Folder picker error: $e');
+        if (mounted) showAppSnackBar(context, 'Could not open folder picker');
+        return;
+      }
+      if (path.isEmpty || !mounted) return;
+
+      final refs = await _scanFolderRecursive(path);
+      if (!mounted) return;
+      if (refs.isEmpty) {
+        showAppSnackBar(context, 'No video files found in that folder or its subfolders');
+        return;
+      }
+
+      await showBulkAddToPlaylistDialog(context, videos: refs, repo: _repo);
+      await _loadPlaylists();
+    } finally {
+      if (mounted) setState(() => _addingFolder = false);
+    }
   }
 
   Future<String?> _promptPlaylistName() {
@@ -488,13 +781,27 @@ class _PlaylistsScreenState extends State<PlaylistsScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Align(
-          alignment: Alignment.centerLeft,
-          child: FilledButton.icon(
-            onPressed: _createLocalPlaylist,
-            icon: const Icon(Icons.add, size: 18),
-            label: const Text('Create Playlist'),
-          ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            FilledButton.icon(
+              onPressed: _createLocalPlaylist,
+              icon: const Icon(Icons.add, size: 18),
+              label: const Text('Create Playlist'),
+            ),
+            OutlinedButton.icon(
+              onPressed: _addingFolder ? null : _addFolderToPlaylist,
+              icon: _addingFolder
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.create_new_folder_outlined, size: 18),
+              label: const Text('Add Folder to Playlist'),
+            ),
+          ],
         ),
         const SizedBox(height: 24),
         _PlaylistGrid(
@@ -590,7 +897,7 @@ class _UrlInputBar extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.35),
+        color: kCardFill(context),
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: theme.dividerColor.withValues(alpha: 0.25)),
       ),
@@ -709,11 +1016,13 @@ class _PlaylistCard extends StatelessWidget {
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    ThumbnailImage(
-                      thumbnailPath: thumb,
-                      fallbackIcon: Icons.playlist_play,
-                      iconSize: 40,
-                    ),
+                    (thumb == null || thumb.isEmpty) && playlist.isLocal
+                        ? _LocalPlaylistCover(playlistId: playlist.id!)
+                        : ThumbnailImage(
+                            thumbnailPath: thumb,
+                            fallbackIcon: Icons.playlist_play,
+                            iconSize: 40,
+                          ),
                     Positioned(
                       right: 8,
                       top: 8,
@@ -764,6 +1073,44 @@ class _PlaylistCard extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Fallback cover for local playlists whose `thumbnail` column is empty.
+/// Local playlist covers are normally set FIFO from the first video added
+/// ([PlaylistRepository.addVideoToPlaylist]), but local video thumbnails are
+/// generated lazily rather than stored at scan time, so that first-add often
+/// has nothing to store. This resolves the head video's own thumbnail live
+/// via [ThumbnailService], same as the per-row fallback used inside an open
+/// playlist ([_PlaylistVideoThumbnail]).
+class _LocalPlaylistCover extends StatelessWidget {
+  const _LocalPlaylistCover({required this.playlistId});
+
+  final int playlistId;
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<String?>(
+      future: PlaylistRepository().firstVideoSourceKey(playlistId),
+      builder: (context, snapshot) {
+        final path = snapshot.data;
+        if (path == null || path.isEmpty) {
+          return const ThumbnailImage(
+            thumbnailPath: null,
+            fallbackIcon: Icons.playlist_play,
+            iconSize: 40,
+          );
+        }
+        return FutureBuilder<String?>(
+          future: ThumbnailService().getThumbnail(path),
+          builder: (context, thumbSnapshot) => ThumbnailImage(
+            thumbnailPath: thumbSnapshot.data,
+            fallbackIcon: Icons.playlist_play,
+            iconSize: 40,
+          ),
+        );
+      },
     );
   }
 }
@@ -1015,7 +1362,7 @@ class _PlaylistVideoTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Material(
-      color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.35),
+      color: kCardFill(context),
       borderRadius: BorderRadius.circular(12),
       clipBehavior: Clip.antiAlias,
       child: InkWell(

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../services/thumbnail_service.dart';
+import 'playlists_screen.dart' show showBulkAddToPlaylistDialog;
 import 'screen_shared.dart';
 import 'screen_widgets.dart';
 
@@ -52,6 +53,10 @@ class _LocalLibraryPanelState extends State<LocalLibraryPanel> {
   Timer? _searchDebounce;
   List<StorageDrive> _drives = [];
   String? _selectedDrive;
+
+  // Multi-select ("add a group to a playlist") state.
+  bool _selectionMode = false;
+  final Set<String> _selectedPaths = {};
 
   @override
   void initState() {
@@ -118,18 +123,17 @@ class _LocalLibraryPanelState extends State<LocalLibraryPanel> {
     await widget.scanService.scanDefaultLocations();
   }
 
-  Future<void> _refreshLibrary() async {
-    await widget.scanService.refreshScan();
-    // Re-detect drives too, so a drive connected after launch shows up.
-    await _loadDrives();
-    await widget.scanService.scanDefaultLocations();
-  }
-
   /// Selects a drive filter. External/removable drives aren't part of the
   /// default scan, so if the chosen drive has nothing indexed yet, scan it
   /// on-demand. Selecting "All Drives" passes null.
   Future<void> _onDriveSelected(String? driveLetter) async {
-    setState(() => _selectedDrive = driveLetter);
+    setState(() {
+      _selectedDrive = driveLetter;
+      // The video grid underneath a selection is about to change entirely —
+      // stale paths would otherwise sit in _selectedPaths, invisible and
+      // silently included if the user later hits "Add to Playlist".
+      _selectedPaths.clear();
+    });
     await _loadVideos(reset: true);
     if (driveLetter == null || _stats.isScanning) return;
     if (_videoTotalCount > 0) return; // already have this drive's videos
@@ -155,6 +159,13 @@ class _LocalLibraryPanelState extends State<LocalLibraryPanel> {
 
   Future<void> _scanAllDrives() async {
     if (_stats.isScanning) return;
+
+    // Cheap refresh first: re-detect drives (so one connected after launch
+    // shows up) and re-scan the default locations.
+    await widget.scanService.refreshScan();
+    await _loadDrives();
+    await widget.scanService.scanDefaultLocations();
+    if (!mounted) return;
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -184,6 +195,50 @@ class _LocalLibraryPanelState extends State<LocalLibraryPanel> {
     }
   }
 
+  void _toggleSelectionMode() {
+    setState(() {
+      _selectionMode = !_selectionMode;
+      _selectedPaths.clear();
+    });
+  }
+
+  void _toggleVideoSelected(LocalVideoEntry video) {
+    setState(() {
+      if (!_selectedPaths.remove(video.filePath)) {
+        _selectedPaths.add(video.filePath);
+      }
+    });
+  }
+
+  /// Selects (or deselects, if all are already selected) every video
+  /// currently loaded in the grid — not the full library if more pages
+  /// haven't loaded yet, since only what's visible can be added.
+  void _selectAllVisible() {
+    setState(() {
+      final allSelected = _visibleVideos.isNotEmpty &&
+          _visibleVideos.every((v) => _selectedPaths.contains(v.filePath));
+      if (allSelected) {
+        _selectedPaths.clear();
+      } else {
+        _selectedPaths.addAll(_visibleVideos.map((v) => v.filePath));
+      }
+    });
+  }
+
+  Future<void> _addSelectedToPlaylist() async {
+    final refs = _visibleVideos
+        .where((v) => _selectedPaths.contains(v.filePath))
+        .map((v) => (
+              sourceKey: v.filePath,
+              title: v.displayName,
+              thumbnail: v.thumbnailPath,
+            ))
+        .toList();
+    if (refs.isEmpty) return;
+    await showBulkAddToPlaylistDialog(context, videos: refs);
+    if (mounted) _toggleSelectionMode();
+  }
+
   void _onScroll() {
     if (!_videoHasMore || _loadingVideos) return;
     if (_scrollController.position.pixels >=
@@ -198,6 +253,8 @@ class _LocalLibraryPanelState extends State<LocalLibraryPanel> {
       setState(() {
         _searchQuery = query.trim();
         _loadingSearch = query.trim().isNotEmpty;
+        // Same reasoning as _onDriveSelected — the grid is about to change.
+        _selectedPaths.clear();
       });
       _loadVideos(reset: true);
     });
@@ -323,10 +380,26 @@ class _LocalLibraryPanelState extends State<LocalLibraryPanel> {
           _LibraryHeader(
             stats: _stats,
             isScanning: _stats.isScanning || _initialLoading,
-            onRefresh: _refreshLibrary,
             onScanAllDrives: _scanAllDrives,
+            selectionMode: _selectionMode,
+            onToggleSelectionMode: _toggleSelectionMode,
           ),
           const SizedBox(height: 20),
+
+          if (_selectionMode)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 16),
+              child: _SelectionBar(
+                selectedCount: _selectedPaths.length,
+                visibleCount: _visibleVideos.length,
+                hasMore: _videoHasMore,
+                onAddToPlaylist:
+                    _selectedPaths.isEmpty ? null : _addSelectedToPlaylist,
+                onSelectAllVisible:
+                    _visibleVideos.isEmpty ? null : _selectAllVisible,
+                onCancel: _toggleSelectionMode,
+              ),
+            ),
 
           // Stats Row
           _LibraryStatsRow(stats: _stats),
@@ -487,8 +560,12 @@ class _LocalLibraryPanelState extends State<LocalLibraryPanel> {
             return _VideoCard(
               video: video,
               thumbnailService: widget.thumbnailService,
+              selectionMode: _selectionMode,
+              selected: _selectedPaths.contains(video.filePath),
               onTap: () {
-                if (widget.onVideoQueueSelected != null) {
+                if (_selectionMode) {
+                  _toggleVideoSelected(video);
+                } else if (widget.onVideoQueueSelected != null) {
                   widget.onVideoQueueSelected!(_visibleVideos, video);
                 } else {
                   widget.onVideoSelected?.call(video);
@@ -510,63 +587,150 @@ class _LibraryHeader extends StatelessWidget {
   const _LibraryHeader({
     required this.stats,
     required this.isScanning,
-    required this.onRefresh,
     required this.onScanAllDrives,
+    required this.selectionMode,
+    required this.onToggleSelectionMode,
   });
 
   final LibraryScanStats stats;
   final bool isScanning;
-  final VoidCallback onRefresh;
   final VoidCallback onScanAllDrives;
+  final bool selectionMode;
+  final VoidCallback onToggleSelectionMode;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
 
-    return Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(Icons.video_library_outlined, color: kPrimaryColor),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        Row(
+          children: [
+            Icon(Icons.video_library_outlined, color: kPrimaryColor),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Local Video Library',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  Text(
+                    'Scans Videos and Downloads',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            OutlinedButton.icon(
+              onPressed: onToggleSelectionMode,
+              icon: Icon(
+                selectionMode ? Icons.close : Icons.checklist_outlined,
+                size: 18,
+              ),
+              label: Text(selectionMode ? 'Cancel Select' : 'Select'),
+            ),
+            FilledButton.icon(
+              onPressed: isScanning ? null : onScanAllDrives,
+              icon: isScanning
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.sync),
+              label: Text(isScanning ? 'Scanning...' : 'Scan all drives'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// Bottom bar shown while multi-select is active, letting the user add the
+/// selected videos to a playlist as a group in one action.
+class _SelectionBar extends StatelessWidget {
+  const _SelectionBar({
+    required this.selectedCount,
+    required this.visibleCount,
+    required this.hasMore,
+    required this.onAddToPlaylist,
+    required this.onSelectAllVisible,
+    required this.onCancel,
+  });
+
+  final int selectedCount;
+  final int visibleCount;
+  final bool hasMore;
+  final VoidCallback? onAddToPlaylist;
+  final VoidCallback? onSelectAllVisible;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final allVisibleSelected = visibleCount > 0 && selectedCount >= visibleCount;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      decoration: BoxDecoration(
+        color: kPrimaryColor.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: kPrimaryColor.withValues(alpha: 0.3)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              Text(
-                'Local Video Library',
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
+              Expanded(
+                child: Text(
+                  '$selectedCount video${selectedCount == 1 ? '' : 's'} selected',
+                  style: theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
                 ),
               ),
-              Text(
-                'Scans Videos and Downloads',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
+              TextButton(
+                onPressed: onSelectAllVisible,
+                child: Text(allVisibleSelected ? 'Deselect All' : 'Select All'),
+              ),
+              TextButton(onPressed: onCancel, child: const Text('Cancel')),
+              const SizedBox(width: 8),
+              FilledButton.icon(
+                onPressed: onAddToPlaylist,
+                icon: const Icon(Icons.playlist_add, size: 18),
+                label: const Text('Add to Playlist'),
               ),
             ],
           ),
-        ),
-        OutlinedButton.icon(
-          onPressed: isScanning ? null : onRefresh,
-          icon: const Icon(Icons.refresh, size: 18),
-          label: const Text('Refresh Library'),
-        ),
-        const SizedBox(width: 8),
-        FilledButton.icon(
-          onPressed: isScanning ? null : onScanAllDrives,
-          icon: isScanning
-              ? const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: Colors.white,
-                  ),
-                )
-              : const Icon(Icons.sync),
-          label: Text(isScanning ? 'Scanning...' : 'Scan all drives'),
-        ),
-      ],
+          if (hasMore)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                '"Select All" only covers the $visibleCount loaded so far — scroll down to load more first.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                  fontStyle: FontStyle.italic,
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -671,11 +835,18 @@ class _VideoCard extends StatefulWidget {
     required this.video,
     required this.onTap,
     this.thumbnailService,
+    this.selectionMode = false,
+    this.selected = false,
   });
 
   final LocalVideoEntry video;
   final VoidCallback onTap;
   final ThumbnailService? thumbnailService;
+
+  /// When true, tapping the card toggles [selected] instead of opening the
+  /// video (see the multi-select "Add to Playlist" flow in the panel above).
+  final bool selectionMode;
+  final bool selected;
 
   @override
   State<_VideoCard> createState() => _VideoCardState();
@@ -696,15 +867,50 @@ class _VideoCardState extends State<_VideoCard> {
       child: GestureDetector(
         onTap: widget.onTap,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          transform: Matrix4.diagonal3Values(_hovered ? 1.03 : 1.0, _hovered ? 1.03 : 1.0, 1.0),
+          duration: kCardHoverDuration,
+          curve: Curves.easeOutCubic,
+          transform: Matrix4.diagonal3Values(_hovered ? kCardHoverScale : 1.0,
+              _hovered ? kCardHoverScale : 1.0, 1.0),
           transformAlignment: Alignment.center,
-          child: Material(
-            color: theme.colorScheme.surfaceContainerHighest
-                .withValues(alpha: 0.35),
+          decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(14),
-            clipBehavior: Clip.antiAlias,
-            child: Column(
+            // Light mode has no dark canvas to glow against, so its cards
+            // need to earn depth from shadow work instead: a soft resting
+            // shadow at rest, deepening (not just recoloring) on hover. Dark
+            // mode keeps the original glow-only-on-hover treatment since the
+            // near-black canvas already reads flat cards as "floating."
+            boxShadow: theme.brightness == Brightness.dark
+                ? (_hovered
+                    ? [
+                        BoxShadow(
+                          color: kPrimaryColor.withValues(alpha: 0.22),
+                          blurRadius: 24,
+                          offset: const Offset(0, 8),
+                        ),
+                      ]
+                    : const [])
+                : [
+                    BoxShadow(
+                      color: _hovered
+                          ? kPrimaryColor.withValues(alpha: 0.16)
+                          : Colors.black.withValues(alpha: 0.06),
+                      blurRadius: _hovered ? 24 : 12,
+                      offset: Offset(0, _hovered ? 8 : 3),
+                    ),
+                  ],
+          ),
+          child: Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              border: widget.selected
+                  ? Border.all(color: kPrimaryColor, width: 2.5)
+                  : null,
+            ),
+            child: Material(
+              color: kCardFill(context),
+              borderRadius: BorderRadius.circular(14),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 // Thumbnail
@@ -719,6 +925,23 @@ class _VideoCardState extends State<_VideoCard> {
                         videoPath: video.filePath,
                         thumbnailService: widget.thumbnailService,
                       ),
+                      if (widget.selectionMode)
+                        Positioned(
+                          top: 8,
+                          left: 8,
+                          child: Icon(
+                            widget.selected
+                                ? Icons.check_circle
+                                : Icons.radio_button_unchecked,
+                            color: widget.selected
+                                ? kPrimaryColor
+                                : Colors.white,
+                            shadows: const [
+                              Shadow(color: Colors.black54, blurRadius: 4),
+                            ],
+                            size: 22,
+                          ),
+                        ),
                       // Drive badge
                       if (driveLetter != null)
                         Positioned(
@@ -751,32 +974,55 @@ class _VideoCardState extends State<_VideoCard> {
                             ),
                           ),
                         ),
-                      // Play overlay on hover
-                      if (_hovered)
-                        Container(
-                          color: Colors.black.withValues(alpha: 0.4),
-                          child: Center(
-                            child: Container(
-                              padding: const EdgeInsets.all(10),
-                              decoration: BoxDecoration(
-                                color: kPrimaryColor,
-                                shape: BoxShape.circle,
-                                boxShadow: [
-                                  BoxShadow(
-                                    color:
-                                        kPrimaryColor.withValues(alpha: 0.4),
-                                    blurRadius: 16,
-                                  ),
+                      // Play overlay on hover — fades in with the button
+                      // springing up from 70% so the affordance feels alive
+                      // instead of snapping into place.
+                      IgnorePointer(
+                        child: AnimatedOpacity(
+                          duration: const Duration(milliseconds: 180),
+                          curve: Curves.easeOutCubic,
+                          opacity: _hovered ? 1.0 : 0.0,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [
+                                  Colors.black.withValues(alpha: 0.25),
+                                  Colors.black.withValues(alpha: 0.55),
                                 ],
                               ),
-                              child: const Icon(
-                                Icons.play_arrow,
-                                color: Colors.white,
-                                size: 28,
+                            ),
+                            child: Center(
+                              child: AnimatedScale(
+                                duration: const Duration(milliseconds: 220),
+                                curve: Curves.easeOutBack,
+                                scale: _hovered ? 1.0 : 0.7,
+                                child: Container(
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(
+                                    color: kPrimaryColor,
+                                    shape: BoxShape.circle,
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: kPrimaryColor.withValues(
+                                            alpha: 0.5),
+                                        blurRadius: 20,
+                                        spreadRadius: 2,
+                                      ),
+                                    ],
+                                  ),
+                                  child: const Icon(
+                                    Icons.play_arrow,
+                                    color: Colors.white,
+                                    size: 28,
+                                  ),
+                                ),
                               ),
                             ),
                           ),
                         ),
+                      ),
                       // Format badge
                       if (video.format != null)
                         Positioned(
@@ -882,6 +1128,7 @@ class _VideoCardState extends State<_VideoCard> {
                   ),
                 ),
               ],
+              ),
             ),
           ),
         ),

@@ -1018,8 +1018,10 @@ class _ContinueWatchingCardState extends State<_ContinueWatchingCard> {
                             formatLastModified(video.lastModified!)),
                     ] else ...[
                       if (video.lastWatched != null)
-                        Text(
-                          'Watched ${formatRelativeDate(video.lastWatched!)}',
+                        // Live-updating so "5 min ago" doesn't freeze on screen.
+                        RelativeTimeWidget(
+                          dateTime: video.lastWatched!,
+                          prefix: 'Watched',
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: theme.colorScheme.onSurfaceVariant,
                           ),

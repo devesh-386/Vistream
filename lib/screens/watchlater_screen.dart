@@ -271,12 +271,12 @@ class _WatchLaterCardState extends State<_WatchLaterCard> {
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        transform: Matrix4.diagonal3Values(_hovered ? 1.02 : 1.0, _hovered ? 1.02 : 1.0, 1.0),
+        duration: kCardHoverDuration,
+        transform: Matrix4.diagonal3Values(_hovered ? kCardHoverScale : 1.0,
+            _hovered ? kCardHoverScale : 1.0, 1.0),
         transformAlignment: Alignment.center,
         child: Material(
-          color:
-              theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
+          color: kCardFill(context),
           borderRadius: BorderRadius.circular(16),
           clipBehavior: Clip.antiAlias,
           child: Column(

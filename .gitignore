@@ -46,3 +46,10 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Installer secrets & build output — the self-signed dev cert must never be
+# committed; the compiled installer is a build artifact.
+/installer/*.pfx
+/installer/*.cer
+/installer/output/
+/installer/vcredist/

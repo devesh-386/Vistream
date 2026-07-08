@@ -545,8 +545,9 @@ class _HistoryCompactCardState extends State<_HistoryCompactCard> {
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        transform: Matrix4.diagonal3Values(_hovered ? 1.02 : 1.0, _hovered ? 1.02 : 1.0, 1.0),
+        duration: kCardHoverDuration,
+        transform: Matrix4.diagonal3Values(_hovered ? kCardHoverScale : 1.0,
+            _hovered ? kCardHoverScale : 1.0, 1.0),
         transformAlignment: Alignment.center,
         child: DesktopCard(
           padding: const EdgeInsets.all(12),

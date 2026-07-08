@@ -69,26 +69,43 @@ class _DesktopShellState extends State<DesktopShell> {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
-      body: Column(
-        children: [
-          _HeaderBar(
-            selectedIndex: widget.selectedIndex,
-            onNavigate: widget.onNavigate,
-            items: _navItems,
-            actions: [
-              if (widget.onRefresh != null)
-                IconButton(
-                  icon: const Icon(Icons.refresh),
-                  tooltip: 'Refresh',
-                  onPressed: widget.onRefresh,
-                ),
-              ...?widget.headerActions,
+      body: Container(
+        // Cinematic ambient backdrop: a faint brand glow bleeding down from
+        // the header so pages read as lit space rather than a flat fill —
+        // in both themes, tuned to each canvas color.
+        decoration: BoxDecoration(
+          gradient: RadialGradient(
+            center: const Alignment(0, -1.4),
+            radius: 1.8,
+            colors: [
+              kPrimaryColor.withValues(alpha: isDark ? 0.10 : 0.06),
+              isDark ? kBackgroundDark : kBackgroundLight,
             ],
-            showDefault: widget.showDefaultHeader,
+            stops: const [0.0, 0.55],
           ),
-          Expanded(child: widget.child),
-        ],
+        ),
+        child: Column(
+          children: [
+            _HeaderBar(
+              selectedIndex: widget.selectedIndex,
+              onNavigate: widget.onNavigate,
+              items: _navItems,
+              actions: [
+                if (widget.onRefresh != null)
+                  IconButton(
+                    icon: const Icon(Icons.refresh),
+                    tooltip: 'Refresh',
+                    onPressed: widget.onRefresh,
+                  ),
+                ...?widget.headerActions,
+              ],
+              showDefault: widget.showDefaultHeader,
+            ),
+            Expanded(child: widget.child),
+          ],
+        ),
       ),
     );
   }
@@ -130,19 +147,19 @@ class _HeaderBar extends StatelessWidget {
       height: 68,
       padding: const EdgeInsets.symmetric(horizontal: 24),
       decoration: BoxDecoration(
-        color: isDark
-            ? kHeaderDark
-            : theme.colorScheme.surface,
+        color: isDark ? kHeaderDark : kHeaderLight,
         border: Border(
           bottom: BorderSide(
             color: isDark
                 ? Colors.white.withValues(alpha: 0.07)
-                : theme.dividerColor.withValues(alpha: 0.4),
+                : theme.dividerColor.withValues(alpha: 0.3),
           ),
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.35 : 0.06),
+            color: isDark
+                ? Colors.black.withValues(alpha: 0.35)
+                : kPrimaryColor.withValues(alpha: 0.05),
             blurRadius: 12,
             offset: const Offset(0, 2),
           ),
@@ -300,7 +317,7 @@ class _HorizontalTabItemState extends State<_HorizontalTabItem> {
 }
 
 /// Reusable desktop card container with soft shadow and rounded corners.
-class DesktopCard extends StatelessWidget {
+class DesktopCard extends StatefulWidget {
   const DesktopCard({
     super.key,
     required this.child,
@@ -313,37 +330,65 @@ class DesktopCard extends StatelessWidget {
   final VoidCallback? onTap;
 
   @override
+  State<DesktopCard> createState() => _DesktopCardState();
+}
+
+class _DesktopCardState extends State<DesktopCard> {
+  bool _hovered = false;
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+    // Interactive cards get a hover lift + brand-glow border; static cards
+    // (no onTap) stay put so information panels don't dance under the cursor.
+    final interactive = widget.onTap != null;
+    final hovered = _hovered && interactive;
 
-    return Material(
-      color: isDark
-          ? kSurfaceDark
-          : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.35),
-      elevation: 0,
-      borderRadius: BorderRadius.circular(16),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(16),
-        child: Container(
-          padding: padding,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: isDark
-                  ? Colors.white.withValues(alpha: 0.07)
-                  : theme.dividerColor.withValues(alpha: 0.25),
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      cursor: interactive ? SystemMouseCursors.click : MouseCursor.defer,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        curve: Curves.easeOutCubic,
+        transform: Matrix4.translationValues(0, hovered ? -2 : 0, 0),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(16),
+          boxShadow: [
+            BoxShadow(
+              color: hovered
+                  ? kPrimaryColor.withValues(alpha: isDark ? 0.18 : 0.12)
+                  : Colors.black.withValues(alpha: isDark ? 0.25 : 0.04),
+              blurRadius: hovered ? 24 : 20,
+              offset: Offset(0, hovered ? 8 : 4),
             ),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.04),
-                blurRadius: 20,
-                offset: const Offset(0, 4),
+          ],
+        ),
+        child: Material(
+          color: kCardFill(context),
+          elevation: 0,
+          borderRadius: BorderRadius.circular(16),
+          child: InkWell(
+            onTap: widget.onTap,
+            borderRadius: BorderRadius.circular(16),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeOutCubic,
+              padding: widget.padding,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: hovered
+                      ? kPrimaryColor.withValues(alpha: 0.45)
+                      : isDark
+                          ? Colors.white.withValues(alpha: 0.07)
+                          : theme.dividerColor.withValues(alpha: 0.25),
+                ),
               ),
-            ],
+              child: widget.child,
+            ),
           ),
-          child: child,
         ),
       ),
     );
@@ -1097,6 +1142,21 @@ class SectionHeader extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
+        // Brand accent bar — anchors every section title with a shared visual
+        // signature (gradient echoes the header logo treatment).
+        Container(
+          width: 4,
+          height: subtitle != null ? 40 : 24,
+          margin: const EdgeInsets.only(right: 12),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [kPrimaryColor, kAccentLight],
+            ),
+            borderRadius: BorderRadius.circular(2),
+          ),
+        ),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1104,7 +1164,8 @@ class SectionHeader extends StatelessWidget {
               Text(
                 title,
                 style: theme.textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w600,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.3,
                 ),
               ),
               if (subtitle != null)

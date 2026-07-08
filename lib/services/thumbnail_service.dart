@@ -21,7 +21,18 @@ class ThumbnailUpdate {
 /// Thumbnails are stored as JPEG files in the OS cache directory under
 /// `video_thumbnails/`, named by SHA-1 hash of the video file path.
 class ThumbnailService {
-  ThumbnailService();
+  /// `ThumbnailService()` always returns the same shared instance. Every
+  /// caller (the main library grid via DI, and playlist cover/row widgets
+  /// that call `ThumbnailService()` directly) shares one in-memory cache and
+  /// one concurrency queue — previously each ad-hoc `ThumbnailService()` call
+  /// created its own independent queue, so e.g. a grid of uncovered local
+  /// playlists could spin up several times the intended `_maxConcurrent`
+  /// FFmpeg/mpv processes at once.
+  factory ThumbnailService() => _instance;
+
+  ThumbnailService._internal();
+
+  static final ThumbnailService _instance = ThumbnailService._internal();
 
   /// Maximum concurrent FFmpeg processes.
   static const int _maxConcurrent = 4;

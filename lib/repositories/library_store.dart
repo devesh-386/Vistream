@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 import '../models/db_models.dart';
 import '../screens/screen_shared.dart';
 import '../services/database_service.dart';
@@ -46,6 +48,25 @@ class LibraryStore {
   Future<void> init() async {}
 
   // ---------------------------------------------------------------------------
+  // Reactive change signals
+  //
+  // Each collection exposes a revision [ValueNotifier] that is bumped whenever
+  // its contents change (add/remove). Screens listen to the relevant revision
+  // and reload themselves, so a favorite/watch-later toggle anywhere in the app
+  // reflects instantly without the user hitting Refresh. The value is an opaque
+  // monotonically-increasing token — listeners react to the *change*, not the
+  // number.
+  // ---------------------------------------------------------------------------
+
+  /// Bumped when the favorites set changes. Listen to reload Favorites lists.
+  final ValueNotifier<int> favoritesRevision = ValueNotifier<int>(0);
+
+  /// Bumped when the watch-later set changes. Listen to reload Watch Later.
+  final ValueNotifier<int> watchLaterRevision = ValueNotifier<int>(0);
+
+  void _bump(ValueNotifier<int> revision) => revision.value++;
+
+  // ---------------------------------------------------------------------------
   // VideoItem <-> videos catalog mapping
   // ---------------------------------------------------------------------------
 
@@ -89,6 +110,7 @@ class LibraryStore {
     double progress = 0.0,
     DateTime? lastPlayed,
     DateTime? lastWatched,
+    DateTime? addedDate,
     int? durationSecondsOverride,
     bool completed = false,
   }) {
@@ -113,6 +135,7 @@ class LibraryStore {
       completed: completed,
       lastPlayed: lastPlayed,
       lastWatched: lastWatched,
+      addedDate: addedDate,
       sourceDrive:
           (sourceType == VideoSourceType.local && path != null)
               ? extractDriveLetter(path)
@@ -153,17 +176,39 @@ class LibraryStore {
 
   Future<List<VideoItem>> loadFavorites() async {
     final rows = await _favorites.videos();
-    return rows.map((r) => _toItem(r)).toList();
+    return _withResumeProgress(rows);
+  }
+
+  /// Maps catalog rows to items with their continue-watching progress attached,
+  /// so list cards can show the resume position bar (same data Recently Played
+  /// uses). Videos with no resume entry keep progress 0. [addedAt] optionally
+  /// supplies per-video "saved on" timestamps (Watch Later's added-date label).
+  Future<List<VideoItem>> _withResumeProgress(
+    List<VideoRow> rows, {
+    Map<int, DateTime>? addedAt,
+  }) async {
+    final cwMap = await _continue.progressByVideoId();
+    return rows.map((r) {
+      final cw = r.id == null ? null : cwMap[r.id];
+      return _toItem(
+        r,
+        progress: cw != null ? (cw.progress / 100).clamp(0.0, 1.0) : 0.0,
+        durationSecondsOverride: cw?.durationSeconds,
+        addedDate: r.id == null ? null : addedAt?[r.id],
+      );
+    }).toList();
   }
 
   Future<void> addFavorite(VideoItem video) async {
     final id = await _videoId(video);
     await _favorites.add(id);
+    _bump(favoritesRevision);
   }
 
   Future<void> removeFavorite(VideoItem video) async {
     final row = await _videos.findBySourceKey(sourceKeyFor(video));
     if (row?.id != null) await _favorites.remove(row!.id!);
+    _bump(favoritesRevision);
   }
 
   // ---------------------------------------------------------------------------
@@ -172,17 +217,20 @@ class LibraryStore {
 
   Future<List<VideoItem>> loadWatchLater() async {
     final rows = await _watchLater.videos();
-    return rows.map((r) => _toItem(r)).toList();
+    final addedAt = await _watchLater.addedAtByVideoId();
+    return _withResumeProgress(rows, addedAt: addedAt);
   }
 
   Future<void> addWatchLater(VideoItem video) async {
     final id = await _videoId(video);
     await _watchLater.add(id);
+    _bump(watchLaterRevision);
   }
 
   Future<void> removeWatchLater(VideoItem video) async {
     final row = await _videos.findBySourceKey(sourceKeyFor(video));
     if (row?.id != null) await _watchLater.remove(row!.id!);
+    _bump(watchLaterRevision);
   }
 
   // ---------------------------------------------------------------------------

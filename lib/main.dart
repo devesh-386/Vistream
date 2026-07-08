@@ -21,9 +21,11 @@ import 'screens/watchlater_screen.dart';
 import 'models/db_models.dart'
     show PlaylistRow, PlaylistVideoRow, PlaylistKind, PlaybackPrefsRow;
 import 'models/playback_settings.dart';
-import 'repositories/app_repositories.dart' show PlaylistWithVideos;
+import 'repositories/app_repositories.dart'
+    show PlaylistWithVideos, PlaybackPrefsRepository;
 import 'repositories/library_store.dart';
 import 'services/database_service.dart';
+import 'services/opensubtitles_service.dart';
 import 'services/playlist_service.dart';
 import 'services/real_scan_service.dart';
 import 'services/settings_service.dart';
@@ -44,6 +46,14 @@ void main(List<String> args) async {
   // Load persisted settings (theme, brightness, volume, speed, etc.)
   final settingsService = SettingsService();
   await settingsService.loadSettings();
+
+  // Sweep the on-disk subtitle cache: drop files no video's prefs reference
+  // anymore, and clear out subtitles from the old temp-dir storage location.
+  unawaited(
+    PlaybackPrefsRepository()
+        .allReferencedSubtitlePaths()
+        .then(OpenSubtitlesService.instance.cleanupOrphaned),
+  );
 
   const windowOptions = WindowOptions(
     size: Size(1280, 800),
@@ -188,13 +198,47 @@ class _VideoPlayerAppState extends State<VideoPlayerApp> with WindowListener {
     _settingsService = SettingsService();
     _playbackSettings = _settingsService.settings;
     _themeMode = _playbackSettings.themeMode;
+    // Restore the floating PiP to where the user last dragged it. The build
+    // clamps this to the current window bounds, so a stale offset from a
+    // larger window can never place the PiP off-screen.
+    if (_playbackSettings.pipOffsetX != null &&
+        _playbackSettings.pipOffsetY != null) {
+      _pipOffset = Offset(
+        _playbackSettings.pipOffsetX!,
+        _playbackSettings.pipOffsetY!,
+      );
+    }
     if (!widget.skipInitialLoad) {
       _loadPersistedState();
+      // React to favorite/watch-later changes from anywhere in the app (player,
+      // cards, other screens) so lists update live without a manual Refresh.
+      _store.favoritesRevision.addListener(_onFavoritesRevision);
+      _store.watchLaterRevision.addListener(_onWatchLaterRevision);
       // Initialize YtDlp database caching and load cached URLs
       YtDlpService.initDatabase(DatabaseService.instance.db).catchError((_) {});
       _startupScan(); // fire-and-forget; runs off the UI thread
       _handleJumpList(); // Check if launched from taskbar jump list
     }
+  }
+
+  /// Reloads the favorites list when [LibraryStore.favoritesRevision] bumps.
+  void _onFavoritesRevision() {
+    _store.loadFavorites().then((favorites) {
+      if (!mounted) return;
+      setState(() => _favorites
+        ..clear()
+        ..addAll(favorites));
+    });
+  }
+
+  /// Reloads the watch-later list when [LibraryStore.watchLaterRevision] bumps.
+  void _onWatchLaterRevision() {
+    _store.loadWatchLater().then((watchLater) {
+      if (!mounted) return;
+      setState(() => _watchLater
+        ..clear()
+        ..addAll(watchLater));
+    });
   }
 
   /// Handles taskbar jump list navigation (--jump-list=favorites|playlists|watchlater)
@@ -265,11 +309,22 @@ class _VideoPlayerAppState extends State<VideoPlayerApp> with WindowListener {
     try {
       windowManager.removeListener(this);
       HardwareKeyboard.instance.removeHandler(_handleMediaKey);
+      if (!widget.skipInitialLoad) {
+        _store.favoritesRevision.removeListener(_onFavoritesRevision);
+        _store.watchLaterRevision.removeListener(_onWatchLaterRevision);
+      }
       _mediaTapTimer?.cancel();
       _autoNextTimer?.cancel();
       _realScanService?.dispose();
-      _player?.stop();
-      _player?.dispose();
+      // Deliberately NOT calling _player.stop()/dispose() here. This method
+      // only runs as part of the whole app tearing down (window close ->
+      // process exit), and starting mpv's native stop/dispose teardown at
+      // that exact moment is what caused a crash in ucrtbase.dll/
+      // flutter_windows.dll (confirmed by repro testing — every variant that
+      // explicitly disposed the player during shutdown crashed, whether
+      // awaited or not). The process is about to end regardless, so the OS
+      // reclaims every native handle atomically; there's nothing to leak by
+      // skipping a graceful in-process teardown here.
       // Clear all lists to help GC
       _continueWatching.clear();
       _recentlyPlayed.clear();
@@ -1165,7 +1220,7 @@ class _VideoPlayerAppState extends State<VideoPlayerApp> with WindowListener {
       useMaterial3: true,
       brightness: brightness,
       colorScheme: scheme,
-      scaffoldBackgroundColor: isDark ? kBackgroundDark : null,
+      scaffoldBackgroundColor: isDark ? kBackgroundDark : kBackgroundLight,
     );
 
     return base.copyWith(
@@ -1299,6 +1354,17 @@ class _VideoPlayerAppState extends State<VideoPlayerApp> with WindowListener {
                                 (pos.dy + delta.dy).clamp(margin, maxY),
                               );
                             });
+                          },
+                          onDragEnd: () {
+                            // Persist the final PiP spot so it comes back in
+                            // the same place after an app restart.
+                            final o = _pipOffset;
+                            if (o == null) return;
+                            _playbackSettings = _playbackSettings.copyWith(
+                              pipOffsetX: o.dx,
+                              pipOffsetY: o.dy,
+                            );
+                            _settingsService.saveSettings(_playbackSettings);
                           },
                           onClose: () {
                             setState(() {
@@ -1651,6 +1717,7 @@ class _FloatingPiP extends StatefulWidget {
     required this.onClose,
     required this.onRestore,
     this.onDrag,
+    this.onDragEnd,
   });
 
   final VideoItem video;
@@ -1662,6 +1729,11 @@ class _FloatingPiP extends StatefulWidget {
   /// Called with the pointer delta while dragging the mini-player body, so the
   /// parent can reposition it. Null disables dragging.
   final void Function(Offset delta)? onDrag;
+
+  /// Fires once when a drag gesture finishes — the parent persists the final
+  /// PiP position here (persisting per-delta would write the settings file on
+  /// every pointer tick).
+  final VoidCallback? onDragEnd;
 
   @override
   State<_FloatingPiP> createState() => _FloatingPiPState();
@@ -1771,6 +1843,8 @@ class _FloatingPiPState extends State<_FloatingPiP> {
               onPanUpdate: widget.onDrag == null
                   ? null
                   : (details) => widget.onDrag!(details.delta),
+              onPanEnd:
+                  widget.onDragEnd == null ? null : (_) => widget.onDragEnd!(),
               child: MouseRegion(
                 cursor: widget.onDrag == null
                     ? MouseCursor.defer
@@ -1798,6 +1872,9 @@ class _FloatingPiPState extends State<_FloatingPiP> {
                   onPanUpdate: widget.onDrag == null
                       ? null
                       : (details) => widget.onDrag!(details.delta),
+                  onPanEnd: widget.onDragEnd == null
+                      ? null
+                      : (_) => widget.onDragEnd!(),
                   onDoubleTap: widget.onRestore,
                   child: Container(
                   color: Colors.black54,

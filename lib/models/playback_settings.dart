@@ -13,6 +13,9 @@ class PlaybackSettings {
     this.volume = 75.0,
     this.brightness = 0.8,
     this.themeMode = AppThemeMode.system,
+    this.pipOffsetX,
+    this.pipOffsetY,
+    this.openSubtitlesApiKey,
   });
 
   bool autoResume;
@@ -32,6 +35,15 @@ class PlaybackSettings {
   double volume;
   double brightness;
   AppThemeMode themeMode;
+
+  /// Last dragged position of the in-app floating PiP window. Null means the
+  /// user never moved it, so it keeps the default bottom-right dock position.
+  double? pipOffsetX;
+  double? pipOffsetY;
+
+  /// User's free OpenSubtitles.com API key, pasted in Settings. Null/empty
+  /// falls back to the legacy no-key rest.opensubtitles.org endpoint.
+  String? openSubtitlesApiKey;
 
   factory PlaybackSettings.fromJson(Map<String, dynamic> json) {
     AppThemeMode parseTheme(String? val) {
@@ -54,6 +66,9 @@ class PlaybackSettings {
       volume: (json['volume'] as num?)?.toDouble() ?? 75.0,
       brightness: (json['brightness'] as num?)?.toDouble() ?? 0.8,
       themeMode: parseTheme(json['themeMode']),
+      pipOffsetX: (json['pipOffsetX'] as num?)?.toDouble(),
+      pipOffsetY: (json['pipOffsetY'] as num?)?.toDouble(),
+      openSubtitlesApiKey: json['openSubtitlesApiKey'] as String?,
     );
   }
 
@@ -70,6 +85,9 @@ class PlaybackSettings {
       'volume': volume,
       'brightness': brightness,
       'themeMode': themeMode.toString(),
+      'pipOffsetX': pipOffsetX,
+      'pipOffsetY': pipOffsetY,
+      'openSubtitlesApiKey': openSubtitlesApiKey,
     };
   }
 
@@ -85,6 +103,9 @@ class PlaybackSettings {
     double? volume,
     double? brightness,
     AppThemeMode? themeMode,
+    double? pipOffsetX,
+    double? pipOffsetY,
+    String? openSubtitlesApiKey,
   }) {
     return PlaybackSettings(
       autoResume: autoResume ?? this.autoResume,
@@ -98,6 +119,9 @@ class PlaybackSettings {
       volume: volume ?? this.volume,
       brightness: brightness ?? this.brightness,
       themeMode: themeMode ?? this.themeMode,
+      pipOffsetX: pipOffsetX ?? this.pipOffsetX,
+      pipOffsetY: pipOffsetY ?? this.pipOffsetY,
+      openSubtitlesApiKey: openSubtitlesApiKey ?? this.openSubtitlesApiKey,
     );
   }
 }

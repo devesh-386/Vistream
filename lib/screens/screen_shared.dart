@@ -5,17 +5,48 @@ import 'dart:async';
 /// the elegant dark-navy reference design.
 const Color kPrimaryColor = Color(0xFF1E9FE0);
 
+/// Hover scale shared by every video card so the grow-on-hover effect feels
+/// identical across Home, Favorites, Watch Later, Recently Played and the
+/// local library (they had drifted between 1.02 and 1.03).
+const double kCardHoverScale = 1.03;
+
+/// Duration of the card hover grow animation.
+const Duration kCardHoverDuration = Duration(milliseconds: 200);
+
 /// Lighter azure used for brand gradients / highlights.
 const Color kAccentLight = Color(0xFF5BC7F0);
 
-/// Deep navy canvas behind all pages (the outer backdrop in dark mode).
-const Color kBackgroundDark = Color(0xFF0E3147);
+/// Cinematic near-black canvas behind all pages (dark mode backdrop). A faint
+/// blue undertone keeps it on-brand without the washed-out navy of the old
+/// 0xFF0E3147 — content and thumbnails should glow against this, not compete.
+const Color kBackgroundDark = Color(0xFF0A0D14);
 
-/// Near-black charcoal with a faint blue tint, used for cards and panels.
-const Color kSurfaceDark = Color(0xFF141A22);
+/// Elevated charcoal with a faint blue tint, used for cards and panels.
+const Color kSurfaceDark = Color(0xFF12161F);
 
-/// Slightly darker navy for the top header bar.
-const Color kHeaderDark = Color(0xFF0B2638);
+/// Header bar — one step above the canvas so the glassy border reads.
+const Color kHeaderDark = Color(0xFF0D1119);
+
+/// Light-mode canvas — a cool, faintly blue-tinted off-white rather than
+/// stark white, so it pairs with the same brand-glow treatment dark mode
+/// gets instead of looking like a bare, untouched theme.
+const Color kBackgroundLight = Color(0xFFF4F7FB);
+
+/// Light-mode header bar — pure white lifts slightly above the tinted canvas.
+const Color kHeaderLight = Color(0xFFFFFFFF);
+
+/// Solid fill for card-style surfaces (video cards, panels), shared by every
+/// screen. Dark mode uses [kSurfaceDark] with its natural contrast against
+/// the near-black canvas. Light mode used to reuse a translucent
+/// `surfaceContainerHighest.withValues(alpha: 0.3-0.6)` fill — that trick only
+/// reads as "glassy" against a very dark backdrop; over the light tinted
+/// canvas it just looked washed-out and muddy. Solid white lets these cards
+/// pop with a crisp, defined edge instead, which is what light mode actually
+/// needs to feel premium (elevation + clarity, not translucency).
+Color kCardFill(BuildContext context) {
+  final theme = Theme.of(context);
+  return theme.brightness == Brightness.dark ? kSurfaceDark : Colors.white;
+}
 
 /// Sidebar width when expanded.
 const double kSidebarWidth = 280;

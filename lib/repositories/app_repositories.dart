@@ -124,6 +124,26 @@ class WatchLaterRepository extends _BaseRepository {
     ''');
     return rows.map(VideoRow.fromMap).toList();
   }
+
+  /// When each video was saved to Watch Later, keyed by video id — drives the
+  /// "Added X ago" label on the Watch Later screen.
+  Future<Map<int, DateTime>> addedAtByVideoId() async {
+    final rows = await _db.query('watch_later');
+    final result = <int, DateTime>{};
+    for (final row in rows) {
+      final added = row['added_at'];
+      if (added is String) {
+        // SQLite CURRENT_TIMESTAMP is UTC but carries no zone suffix — mark it
+        // as UTC so the relative label is correct in the local timezone.
+        final iso = added.contains('Z') || added.contains('+')
+            ? added
+            : '${added.replaceFirst(' ', 'T')}Z';
+        final parsed = DateTime.tryParse(iso);
+        if (parsed != null) result[row['video_id'] as int] = parsed.toLocal();
+      }
+    }
+    return result;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -368,12 +388,22 @@ class PlaylistRepository extends _BaseRepository {
   /// total_videos. Used by the "Add to Playlist" action on local videos.
   ///
   /// FIFO cover: the first video added becomes the playlist's cover thumbnail.
-  Future<void> addVideoToPlaylist(
+  /// Returns false (no-op) if [sourceKey] is already in the playlist.
+  Future<bool> addVideoToPlaylist(
     int playlistId, {
     required String sourceKey,
     required String title,
     String? thumbnail,
   }) async {
+    final dupe = await _db.query(
+      'playlist_videos',
+      columns: ['id'],
+      where: 'playlist_id = ? AND youtube_video_id = ?',
+      whereArgs: [playlistId, sourceKey],
+      limit: 1,
+    );
+    if (dupe.isNotEmpty) return false;
+
     final countRow = await _db.rawQuery(
       'SELECT COUNT(*) AS c FROM playlist_videos WHERE playlist_id = ?',
       [playlistId],
@@ -396,6 +426,65 @@ class PlaylistRepository extends _BaseRepository {
       where: 'id = ?',
       whereArgs: [playlistId],
     );
+    return true;
+  }
+
+  /// Adds several videos to a playlist in one batch — used by "Add Folder"
+  /// (every video in a chosen folder) and multi-select in the library grid.
+  /// Videos already in the playlist are silently skipped. Sets the cover from
+  /// the first newly-added item only if the playlist had no videos (and thus
+  /// no cover) before this call. Returns how many were actually inserted.
+  Future<int> addVideosToPlaylist(
+    int playlistId,
+    List<({String sourceKey, String title, String? thumbnail})> videos,
+  ) async {
+    if (videos.isEmpty) return 0;
+
+    final existingRows = await _db.query(
+      'playlist_videos',
+      columns: ['youtube_video_id'],
+      where: 'playlist_id = ?',
+      whereArgs: [playlistId],
+    );
+    final existingKeys =
+        existingRows.map((r) => r['youtube_video_id'] as String).toSet();
+    final toAdd = <({String sourceKey, String title, String? thumbnail})>[];
+    final seen = <String>{};
+    for (final v in videos) {
+      if (existingKeys.contains(v.sourceKey) || !seen.add(v.sourceKey)) {
+        continue;
+      }
+      toAdd.add(v);
+    }
+    if (toAdd.isEmpty) return 0;
+
+    var nextPos = existingKeys.length;
+    final wasEmpty = nextPos == 0;
+
+    final batch = _db.batch();
+    for (final v in toAdd) {
+      batch.insert('playlist_videos', {
+        'playlist_id': playlistId,
+        'youtube_video_id': v.sourceKey,
+        'title': v.title,
+        if (v.thumbnail != null) 'thumbnail': v.thumbnail,
+        'position': nextPos,
+      });
+      nextPos++;
+    }
+    await batch.commit(noResult: true);
+
+    await _db.update(
+      'playlists',
+      {
+        'total_videos': nextPos,
+        if (wasEmpty && toAdd.first.thumbnail != null)
+          'thumbnail': toAdd.first.thumbnail,
+      },
+      where: 'id = ?',
+      whereArgs: [playlistId],
+    );
+    return toAdd.length;
   }
 
   /// Removes one video from a playlist by its `playlist_videos.id`, then
@@ -461,6 +550,22 @@ class PlaylistRepository extends _BaseRepository {
       title: v.title,
       thumbnail: v.thumbnail,
     );
+  }
+
+  /// File path (or YouTube video id) of the head (position 0) video, or null
+  /// for an empty playlist. Used to derive a cover for local playlists whose
+  /// `thumbnail` column is empty because local video thumbnails are generated
+  /// lazily rather than stored at scan time.
+  Future<String?> firstVideoSourceKey(int playlistId) async {
+    final rows = await _db.query(
+      'playlist_videos',
+      columns: ['youtube_video_id'],
+      where: 'playlist_id = ?',
+      whereArgs: [playlistId],
+      orderBy: 'position ASC',
+      limit: 1,
+    );
+    return rows.isEmpty ? null : rows.first['youtube_video_id'] as String?;
   }
 
   Future<PlaylistRow?> findById(int id) async {
@@ -551,6 +656,19 @@ class PlaybackPrefsRepository extends _BaseRepository {
       prefs.toMap(),
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
+  }
+
+  /// All non-empty `subtitle_file` paths currently referenced by some video's
+  /// preferences. Used to sweep the on-disk subtitle cache of files no video
+  /// points to anymore (e.g. after a subtitle was replaced).
+  Future<Set<String>> allReferencedSubtitlePaths() async {
+    final rows = await _db.query(
+      'playback_prefs',
+      columns: ['subtitle_file'],
+      where: 'subtitle_file IS NOT NULL AND subtitle_file != ?',
+      whereArgs: [''],
+    );
+    return rows.map((r) => r['subtitle_file'] as String).toSet();
   }
 }
 
