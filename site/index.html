@@ -1,594 +1,745 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>ViStream — Your Desktop Video Player</title>
-    <meta name="description" content="ViStream is a free Windows video player. Play local files or stream YouTube, Instagram, Facebook, Vimeo, and more — all in one app.">
-    <meta property="og:title" content="ViStream — Your Desktop Video Player">
-    <meta property="og:description" content="Local playback + online streaming, favorites, watch later, continue watching. Free Windows app.">
-    <meta property="og:type" content="website">
-    <style>
-        :root {
-            --primary:       #6366F1;
-            --primary-dark:  #4338CA;
-            --primary-glow:  rgba(99,102,241,0.25);
-            --bg:            #0A0A0F;
-            --bg-card:       #16161F;
-            --bg-card2:      #101018;
-            --border:        #26262F;
-            --border-h:      #3A3A46;
-            --text:          #FAFAFA;
-            --muted:         #A1A1AA;
-            --radius-lg:     24px;
-            --radius-md:     16px;
-            --radius-sm:     10px;
-            --max-w:         1160px;
-            --mx:            var(--mouse-x, 50%);
-            --my:            var(--mouse-y, 50%);
-        }
-        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-        html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-            background: var(--bg);
-            color: var(--text);
-            line-height: 1.6;
-            overflow-x: hidden;
-            -webkit-font-smoothing: antialiased;
-            touch-action: manipulation;
-        }
-        a { color: var(--primary); text-decoration: none; transition: color .2s; }
-        a:hover { color: var(--primary-dark); }
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ViStream — One player for local &amp; online video on Windows</title>
+<meta name="description" content="ViStream is a modern desktop video player for Windows. Play your local library or stream from YouTube, Instagram, Facebook, Vimeo and more — one clean app. Free download." />
+<meta property="og:title" content="ViStream — One player for local & online video" />
+<meta property="og:description" content="A modern Windows video player. Local library + online streaming, resume playback, playlists, favorites. Free." />
+<meta property="og:type" content="website" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+<style>
+  /* ---- ViStream real palette (from lib/screens/screen_shared.dart) ---- */
+  :root{
+    --azure:#1E9FE0;
+    --azure-light:#5BC7F0;
+    --bg:#0A0D14;          /* kBackgroundDark */
+    --surface:#12161F;     /* kSurfaceDark */
+    --header:#0D1119;      /* kHeaderDark */
+    --line:rgba(255,255,255,.07);
+    --line-2:rgba(255,255,255,.12);
+    --text:#EAF1F8;
+    --muted:#8B97A8;
+    --green:#3ECF8E;
+    --radius:18px;
+    --maxw:1160px;
+    --font:'Inter',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{scroll-behavior:smooth}
+  body{
+    font-family:var(--font);
+    background:var(--bg);
+    color:var(--text);
+    line-height:1.5;
+    -webkit-font-smoothing:antialiased;
+    overflow-x:hidden;
+  }
+  a{color:inherit;text-decoration:none}
+  .wrap{max-width:var(--maxw);margin:0 auto;padding:0 24px}
 
-        #ambient { position: fixed; inset: 0; pointer-events: none; z-index: 0; }
-        #particles { position: absolute; inset: 0; width: 100%; height: 100%; }
-        #glow {
-            position: fixed; inset: 0;
-            background: radial-gradient(circle 700px at var(--mx) var(--my), rgba(99,102,241,0.12) 0%, transparent 70%);
-            pointer-events: none; z-index: 0;
-            transition: background .05s linear;
-        }
+  /* ambient glow */
+  .glow{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden}
+  .glow::before{
+    content:"";position:absolute;top:-260px;left:50%;transform:translateX(-50%);
+    width:900px;height:600px;border-radius:50%;
+    background:radial-gradient(circle,rgba(30,159,224,.28),transparent 62%);
+    filter:blur(30px);
+  }
+  .glow::after{
+    content:"";position:absolute;bottom:-200px;right:-120px;
+    width:520px;height:520px;border-radius:50%;
+    background:radial-gradient(circle,rgba(91,199,240,.14),transparent 60%);
+    filter:blur(40px);
+  }
 
-        .wrap { max-width: var(--max-w); margin: 0 auto; padding: 0 24px; position: relative; z-index: 1; }
+  /* ---------- Site nav ---------- */
+  header.site{position:sticky;top:0;z-index:50;backdrop-filter:blur(14px);
+    background:rgba(10,13,20,.72);border-bottom:1px solid var(--line)}
+  .site-inner{max-width:var(--maxw);margin:0 auto;padding:14px 24px;
+    display:flex;align-items:center;justify-content:space-between}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:19px;letter-spacing:-.4px}
+  .brand .mark{width:30px;height:30px;border-radius:9px;
+    background:linear-gradient(135deg,var(--azure),var(--azure-light));
+    display:grid;place-items:center;box-shadow:0 4px 16px rgba(30,159,224,.4)}
+  .brand .mark svg{width:18px;height:18px;fill:#fff}
+  .brand .name{background:linear-gradient(90deg,var(--azure),var(--azure-light));
+    -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+  .nav-links{display:flex;align-items:center;gap:26px;font-size:14px;color:var(--muted);font-weight:500}
+  .nav-links a:hover{color:var(--text)}
+  .btn{border:none;cursor:pointer;font-family:var(--font);font-weight:600;
+    border-radius:12px;display:inline-flex;align-items:center;gap:9px;transition:.18s;white-space:nowrap}
+  .btn svg{width:17px;height:17px}
+  .btn-primary{background:var(--azure);color:#fff;padding:11px 20px;font-size:14.5px;
+    box-shadow:0 6px 20px rgba(30,159,224,.35)}
+  .btn-primary:hover{background:#2aa9e8;transform:translateY(-1px);
+    box-shadow:0 10px 28px rgba(30,159,224,.5)}
+  .btn-ghost{background:rgba(255,255,255,.05);color:var(--text);padding:11px 18px;font-size:14.5px;
+    border:1px solid var(--line-2)}
+  .btn-ghost:hover{background:rgba(255,255,255,.09)}
 
-        nav { display: flex; align-items: center; justify-content: space-between; padding: 22px 0; }
-        .logo { display: flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 800; letter-spacing: -.5px; }
-        .logo-box {
-            width: 38px; height: 38px;
-            background: linear-gradient(135deg, var(--primary), var(--primary-dark));
-            border-radius: 10px;
-            display: flex; align-items: center; justify-content: center;
-            box-shadow: 0 4px 14px var(--primary-glow);
-        }
-        .logo-box svg { width: 20px; height: 20px; fill: none; stroke: #fff; stroke-width: 2; }
-        .logo-text em { color: var(--primary); font-style: normal; }
-        .nav-gh {
-            display: flex; align-items: center; gap: 7px;
-            font-size: 13px; font-weight: 600; color: var(--muted);
-            border: 1px solid var(--border); border-radius: 8px;
-            padding: 6px 14px;
-            transition: color .2s, border-color .2s;
-        }
-        .nav-gh:hover { color: var(--text); border-color: var(--border-h); }
-        .nav-gh svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; }
+  /* ---------- Hero ---------- */
+  section.hero{position:relative;z-index:1;text-align:center;padding:74px 0 30px}
+  .eyebrow{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;
+    color:var(--azure-light);background:rgba(30,159,224,.1);border:1px solid rgba(30,159,224,.25);
+    padding:7px 15px;border-radius:100px;letter-spacing:.2px}
+  .eyebrow .dot{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 8px var(--green)}
+  h1{font-size:clamp(38px,6vw,68px);font-weight:900;letter-spacing:-1.8px;line-height:1.03;
+    margin:24px auto 0;max-width:14ch}
+  h1 .grad{background:linear-gradient(120deg,var(--azure),var(--azure-light));
+    -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+  .sub{font-size:clamp(16px,2.2vw,20px);color:var(--muted);max-width:52ch;margin:22px auto 0;font-weight:400}
+  .cta{display:flex;gap:14px;justify-content:center;flex-wrap:wrap;margin-top:34px}
+  .btn-xl{padding:16px 30px;font-size:16px;border-radius:14px}
+  .meta{margin-top:20px;font-size:13px;color:var(--muted);display:flex;gap:20px;justify-content:center;flex-wrap:wrap}
+  .meta b{color:var(--text);font-weight:600}
+  .meta span{display:inline-flex;align-items:center;gap:7px}
+  .meta svg{width:15px;height:15px;fill:var(--azure)}
 
-        .hero {
-            display: grid; grid-template-columns: 1fr 1fr; gap: 56px; align-items: center;
-            padding: 72px 0 110px; min-height: 84vh; min-height: 84dvh;
-        }
-        .hero-left { display: flex; flex-direction: column; gap: 22px; }
-        .badge {
-            display: inline-flex; align-items: center; gap: 7px;
-            background: rgba(99,102,241,.10); border: 1px solid rgba(99,102,241,.25);
-            color: var(--primary); padding: 5px 14px; border-radius: 100px;
-            font-size: 13px; font-weight: 600; width: fit-content;
-        }
-        .badge svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.5; }
-        .hero-h1 { font-size: clamp(42px, 5.5vw, 68px); font-weight: 800; line-height: 1.08; letter-spacing: -1.5px; }
-        .hero-h1 .grad {
-            background: linear-gradient(130deg, var(--primary) 0%, #A78BFA 100%);
-            -webkit-background-clip: text; -webkit-text-fill-color: transparent;
-        }
-        .cursor {
-            display: inline-block; width: 3px; height: .9em;
-            background: var(--primary); margin-left: 3px; vertical-align: middle;
-            animation: blink 1s step-end infinite;
-        }
-        @keyframes blink { 50% { opacity: 0; } }
-        .hero-sub { font-size: 18px; color: var(--muted); max-width: 480px; line-height: 1.65; }
+  /* ---------- App window (faithful recreation) ---------- */
+  .stage{position:relative;z-index:1;margin:56px auto 0;max-width:1080px;padding:0 24px}
+  .window{border-radius:16px;overflow:hidden;border:1px solid var(--line-2);
+    background:var(--bg);box-shadow:0 40px 120px -30px rgba(0,0,0,.9),0 0 0 1px rgba(30,159,224,.08),
+    0 0 90px -20px rgba(30,159,224,.25)}
+  /* OS title bar (Windows style) */
+  .titlebar{display:flex;align-items:center;gap:9px;padding:0 0 0 12px;background:#080a10;
+    border-bottom:1px solid var(--line)}
+  .titlebar .appicon{width:16px;height:16px;border-radius:4px;
+    background:linear-gradient(135deg,var(--azure),var(--azure-light));display:grid;place-items:center}
+  .titlebar .appicon svg{width:10px;height:10px;fill:#fff}
+  .titlebar .tt{font-size:12px;color:var(--muted)}
+  .titlebar .winctl{margin-left:auto;display:flex;align-items:stretch}
+  .titlebar .winctl b{width:46px;height:38px;display:grid;place-items:center;color:var(--muted);transition:.15s}
+  .titlebar .winctl b svg{width:11px;height:11px;fill:none;stroke:currentColor;stroke-width:1.4}
+  .titlebar .winctl b:hover{background:rgba(255,255,255,.08)}
+  .titlebar .winctl b.close:hover{background:#e81123;color:#fff}
 
-        .cta-wrap { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
-        .btn-dl {
-            display: inline-flex; align-items: center; justify-content: center; gap: 11px;
-            background: linear-gradient(135deg, var(--primary), var(--primary-dark));
-            color: #fff; font-size: 17px; font-weight: 700;
-            padding: 17px 30px; border-radius: var(--radius-sm);
-            box-shadow: 0 8px 28px var(--primary-glow);
-            transition: transform .3s cubic-bezier(.16,1,.3,1), box-shadow .3s;
-            position: relative; overflow: hidden;
-            width: fit-content; min-height: 54px; text-decoration: none;
-        }
-        .btn-dl::after {
-            content: ''; position: absolute; inset: 0;
-            background: linear-gradient(90deg, transparent, rgba(255,255,255,.18), transparent);
-            transform: translateX(-100%); transition: transform .5s ease;
-        }
-        .btn-dl:hover { transform: translateY(-4px); box-shadow: 0 14px 36px var(--primary-glow); color: #fff; }
-        .btn-dl:hover::after { transform: translateX(100%); }
-        .btn-dl svg {
-            width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2.5;
-            stroke-linecap: round; stroke-linejoin: round;
-            animation: bob 2s ease-in-out infinite;
-        }
-        @keyframes bob { 0%,100%{transform:translateY(0)} 50%{transform:translateY(4px)} }
-        .dl-meta { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
-        .dl-meta span { color: var(--border-h); }
+  /* app top nav (matches DesktopShell header) */
+  .appnav{display:flex;align-items:center;gap:26px;padding:12px 18px;background:var(--header);
+    border-bottom:1px solid var(--line)}
+  .applogo{display:flex;align-items:center;gap:8px;padding:6px 12px;border-radius:10px;
+    background:linear-gradient(135deg,rgba(30,159,224,.18),rgba(30,159,224,.06));
+    border:1px solid rgba(30,159,224,.25)}
+  .applogo svg{width:20px;height:20px}
+  .applogo span{font-weight:800;font-size:15px;letter-spacing:-.3px;
+    background:linear-gradient(90deg,var(--azure),var(--azure-light));
+    -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+  .tabs{display:flex;gap:2px;overflow:hidden;flex-wrap:wrap}
+  .tab{display:flex;align-items:center;gap:7px;padding:7px 14px;border-radius:10px;font-size:13px;
+    font-weight:600;color:var(--muted);white-space:nowrap}
+  .tab svg{width:16px;height:16px;fill:currentColor}
+  .tab.active{background:var(--azure);color:#fff;box-shadow:0 4px 12px rgba(30,159,224,.3)}
+  .appnav .refresh{margin-left:auto;color:var(--muted)}
+  .appnav .refresh svg{width:18px;height:18px;fill:currentColor}
 
-        /* ── DESKTOP WINDOW MOCKUP ── */
-        .hero-right { perspective: 1400px; display: flex; justify-content: center; align-items: center; }
-        .winbox {
-            width: 460px; max-width: 100%;
-            background: #0D0D14;
-            border-radius: 14px; overflow: hidden;
-            box-shadow: 0 30px 80px rgba(0,0,0,.85), inset 0 0 0 1px #2a2a35, 0 0 0 1px #111;
-            transform-style: preserve-3d;
-            transform: rotateX(6deg) rotateY(-12deg);
-            transition: transform .12s ease-out;
-            border: 1px solid var(--border);
-        }
-        .win-bar {
-            display: flex; align-items: center; justify-content: space-between;
-            padding: 10px 14px;
-            background: rgba(22,22,31,.9);
-            border-bottom: 1px solid var(--border);
-        }
-        .win-dots { display: flex; gap: 7px; }
-        .win-dots span { width: 11px; height: 11px; border-radius: 50%; }
-        .win-dots span:nth-child(1) { background: #FF5F57; }
-        .win-dots span:nth-child(2) { background: #FEBC2E; }
-        .win-dots span:nth-child(3) { background: #28C840; }
-        .win-title { font-size: 12px; color: var(--muted); font-weight: 600; }
-        .win-body { padding: 16px; display: flex; flex-direction: column; gap: 12px; background: radial-gradient(circle at 50% 20%, rgba(99,102,241,.08) 0%, transparent 65%); }
-        .player-frame {
-            aspect-ratio: 16/9; border-radius: 10px; overflow: hidden;
-            background: linear-gradient(135deg, #1a1a28, #0d0d14);
-            position: relative; border: 1px solid var(--border);
-            display: flex; align-items: center; justify-content: center;
-            animation: rise .5s .05s ease both;
-        }
-        .play-glow { width: 56px; height: 56px; border-radius: 50%; background: rgba(99,102,241,.18); display: flex; align-items: center; justify-content: center; }
-        .play-glow svg { width: 22px; height: 22px; fill: #fff; margin-left: 3px; }
-        .prog-bar { position: absolute; left: 12px; right: 12px; bottom: 10px; height: 4px; background: rgba(255,255,255,.15); border-radius: 4px; }
-        .prog-fill { width: 62%; height: 100%; background: var(--primary); border-radius: 4px; }
-        .shelf-row { display: flex; flex-direction: column; gap: 6px; animation: rise .5s .15s ease both; }
-        .shelf-lbl { font-size: 10px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; }
-        .thumbs { display: grid; grid-template-columns: repeat(4,1fr); gap: 6px; }
-        .thumb { aspect-ratio: 16/10; border-radius: 8px; background: var(--bg-card); border: 1px solid var(--border); }
-        .thumb:nth-child(1) { background: linear-gradient(135deg,#312e81,#1e1b4b); }
-        .thumb:nth-child(2) { background: linear-gradient(135deg,#4338CA,#1e1b4b); }
-        .thumb:nth-child(3) { background: linear-gradient(135deg,#3730a3,#0d0d14); }
-        .thumb:nth-child(4) { background: linear-gradient(135deg,#4c1d95,#1e1b4b); }
-        .tag-row { display: flex; gap: 6px; flex-wrap: wrap; animation: rise .5s .25s ease both; }
-        .tag { font-size: 10px; font-weight: 700; color: var(--primary); background: rgba(99,102,241,.1); border: 1px solid rgba(99,102,241,.25); padding: 5px 10px; border-radius: 100px; }
-        @keyframes rise { from { opacity:0; transform:translateY(12px); } }
+  /* app body */
+  .appbody{padding:26px 30px 30px}
+  .app-h{font-size:26px;font-weight:800;letter-spacing:-.6px}
+  .app-sub{color:var(--muted);font-size:14px;margin-top:4px}
 
-        #features { padding: 80px 0; }
-        .sec-hd { text-align: center; margin-bottom: 56px; }
-        .sec-hd h2 { font-size: clamp(30px, 4vw, 44px); font-weight: 800; margin-bottom: 14px; }
-        .sec-hd p { font-size: 17px; color: var(--muted); max-width: 560px; margin: 0 auto; }
-        .feat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px; }
-        .feat-card {
-            background: var(--bg-card); border: 1px solid transparent; border-radius: var(--radius-lg); padding: 28px;
-            position: relative; overflow: hidden; background-clip: padding-box;
-            transition: transform .3s cubic-bezier(.16,1,.3,1), box-shadow .3s;
-        }
-        .feat-card::before {
-            content: ''; position: absolute; top:-55%; left:-55%; width:210%; height:210%;
-            background: conic-gradient(from 0deg, transparent 72%, var(--primary) 100%);
-            opacity: 0; transition: opacity .3s; animation: spin 4.5s linear infinite; z-index: -1;
-        }
-        .feat-card::after { content: ''; position: absolute; inset: 1px; background: var(--bg-card); border-radius: calc(var(--radius-lg) - 1px); z-index: -1; }
-        .feat-card > * { position: relative; z-index: 1; }
-        @keyframes spin { to { transform: rotate(360deg); } }
-        .feat-card:hover { transform: translateY(-7px); box-shadow: 0 16px 40px rgba(99,102,241,.15); }
-        .feat-card:hover::before { opacity: 1; }
-        .feat-icon {
-            width: 52px; height: 52px; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-md);
-            display: flex; align-items: center; justify-content: center; font-size: 22px; margin-bottom: 20px;
-            transition: transform .3s, border-color .3s, box-shadow .3s;
-        }
-        .feat-card:hover .feat-icon { transform: scale(1.12) rotate(6deg); border-color: var(--primary); box-shadow: 0 0 18px var(--primary-glow); }
-        .feat-card h3 { font-size: 20px; font-weight: 800; margin-bottom: 10px; }
-        .feat-card p { font-size: 15px; color: var(--muted); line-height: 1.65; }
+  /* segmented toggle */
+  .seg{display:inline-flex;gap:6px;padding:5px;margin-top:20px;border-radius:16px;
+    background:rgba(255,255,255,.04);border:1px solid var(--line-2)}
+  .seg .s{display:flex;align-items:center;gap:8px;padding:10px 20px;border-radius:12px;
+    font-size:13.5px;font-weight:600;color:var(--muted)}
+  .seg .s svg{width:17px;height:17px;fill:currentColor}
+  .seg .s.on{background:var(--azure);color:#fff;box-shadow:0 4px 12px rgba(30,159,224,.28)}
 
-        .install-wrap { border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); padding: 80px 0; position: relative; z-index: 1; }
-        .install-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 64px; align-items: start; }
-        .install-hd { margin-bottom: 36px; }
-        .install-hd h2 { font-size: 34px; font-weight: 800; margin-bottom: 10px; }
-        .install-hd p { font-size: 16px; color: var(--muted); }
-        .steps { display: flex; flex-direction: column; gap: 28px; position: relative; }
-        .steps::before { content: ''; position: absolute; top: 24px; bottom: 24px; left: 20px; width: 2px; background: var(--border); z-index: 0; }
-        .step { display: flex; gap: 20px; position: relative; z-index: 1; }
-        .step-n {
-            width: 42px; height: 42px; flex-shrink: 0; background: var(--bg-card); border: 2px solid var(--border); border-radius: 50%;
-            display: flex; align-items: center; justify-content: center; font-size: 16px; font-weight: 800; color: var(--muted);
-            transition: border-color .3s, color .3s, box-shadow .3s;
-        }
-        .step:hover .step-n { border-color: var(--primary); color: var(--primary); box-shadow: 0 0 18px var(--primary-glow); }
-        .step-body { padding-top: 8px; }
-        .step-body h4 { font-size: 17px; font-weight: 700; margin-bottom: 6px; }
-        .step-body p { font-size: 14px; color: var(--muted); }
+  /* online video card */
+  .card{margin-top:22px;background:var(--surface);border:1px solid var(--line);
+    border-radius:16px;padding:22px}
+  .card-head{display:flex;align-items:center;gap:12px}
+  .card-head .ico{width:38px;height:38px;border-radius:10px;display:grid;place-items:center;
+    background:rgba(30,159,224,.12)}
+  .card-head .ico svg{width:20px;height:20px;fill:var(--azure)}
+  .card-head .t{font-size:15px;font-weight:700}
+  .card-head .d{font-size:12.5px;color:var(--muted)}
+  .urlrow{display:flex;gap:10px;margin-top:18px;align-items:stretch;flex-wrap:wrap}
+  .urlfield{flex:1;min-width:220px;display:flex;align-items:center;gap:10px;padding:0 14px;
+    background:var(--bg);border:2px solid rgba(62,207,142,.55);border-radius:14px;font-size:13.5px}
+  .urlfield .lnk{width:18px;height:18px;fill:var(--green);flex:none}
+  .urlfield .val{flex:1;color:var(--text);padding:13px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .urlfield .chk{width:19px;height:19px;fill:var(--green);flex:none}
+  .btn-play{background:var(--azure);color:#fff;padding:0 20px;border-radius:14px;
+    display:flex;align-items:center;gap:7px;font-weight:600;font-size:14px}
+  .btn-play svg{width:20px;height:20px;fill:#fff}
+  .btn-wl{background:transparent;border:1px solid var(--line-2);color:var(--text);padding:0 16px;
+    border-radius:14px;display:flex;align-items:center;gap:7px;font-weight:600;font-size:13.5px}
+  .btn-wl svg{width:17px;height:17px;fill:currentColor}
+  .helper{margin-top:10px;font-size:12.5px;color:var(--green)}
+  .divlbl{display:flex;align-items:center;gap:12px;margin-top:20px;color:var(--muted);font-size:11px;
+    letter-spacing:.5px;text-transform:uppercase}
+  .divlbl::before,.divlbl::after{content:"";height:1px;flex:1;background:var(--line)}
+  .chips{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
+  .chip{display:flex;align-items:center;gap:6px;padding:6px 12px;border-radius:100px;font-size:12px;
+    font-weight:500;color:var(--muted);background:rgba(255,255,255,.05);border:1px solid var(--line-2)}
+  .chip svg{width:13px;height:13px;fill:currentColor}
 
-        .priv {
-            background: rgba(99,102,241,.06); border: 1px solid rgba(99,102,241,.2); border-left: 4px solid var(--primary);
-            border-radius: var(--radius-md); padding: 28px; display: flex; gap: 20px;
-        }
-        .priv-icon { color: var(--primary); flex-shrink: 0; }
-        .priv-body h3 { font-size: 18px; font-weight: 800; margin-bottom: 10px; }
-        .priv-body p { font-size: 15px; color: var(--muted); line-height: 1.65; }
+  /* continue watching */
+  .cw-head{margin-top:26px}
+  .cw-head .t{font-size:16px;font-weight:700}
+  .cw-head .d{font-size:12.5px;color:var(--muted)}
+  .cw-row{display:flex;gap:16px;margin-top:14px;overflow:hidden}
+  .cw{width:220px;flex:none;border-radius:16px;overflow:hidden;border:1px solid var(--line);
+    background:var(--surface)}
+  .cw .thumb{height:110px;position:relative;display:grid;place-items:center}
+  .cw .thumb.a{background:linear-gradient(135deg,#123a52,#0a1622)}
+  .cw .thumb.b{background:linear-gradient(135deg,#1a2a3d,#0d1b12)}
+  .cw .thumb.c{background:linear-gradient(135deg,#2a1d3d,#0a1420)}
+  .cw .thumb .pl{width:40px;height:40px;border-radius:50%;background:rgba(0,0,0,.45);
+    display:grid;place-items:center;backdrop-filter:blur(4px)}
+  .cw .thumb .pl svg{width:20px;height:20px;fill:#fff}
+  .cw .thumb .bar{position:absolute;left:0;right:0;bottom:0;height:4px;background:rgba(0,0,0,.4)}
+  .cw .thumb .bar i{display:block;height:100%;background:var(--azure)}
+  .cw .thumb .src{position:absolute;top:8px;left:8px;font-size:9.5px;font-weight:600;padding:3px 8px;
+    border-radius:100px;background:rgba(0,0,0,.6);color:#fff;display:flex;align-items:center;gap:4px}
+  .cw .thumb .src svg{width:10px;height:10px;fill:currentColor}
+  .cw .body{padding:12px}
+  .cw .body .n{font-size:12.5px;font-weight:600;line-height:1.3;
+    display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .cw .body .m{font-size:11px;color:var(--muted);margin-top:5px}
+  .cw .body .go{margin-top:10px;background:var(--azure);color:#fff;text-align:center;padding:8px;
+    border-radius:9px;font-size:11.5px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:5px}
+  .cw .body .go svg{width:14px;height:14px;fill:#fff}
 
-        footer { padding: 44px 0 36px; border-top: 1px solid var(--border); text-align: center; display: flex; flex-direction: column; align-items: center; gap: 14px; }
-        .foot-logo { filter: grayscale(1); opacity: .4; }
-        .foot-links { display: flex; gap: 20px; }
-        .foot-links a { font-size: 14px; color: var(--muted); display: flex; align-items: center; gap: 6px; transition: color .2s; }
-        .foot-links a:hover { color: var(--primary); }
-        .foot-links a svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; }
-        .foot-credit { font-size: 12px; color: #71717A; }
+  /* ---------- Interactive demo bits ---------- */
+  .tab,.seg .s,.refresh,.drive,.tbtn,.vc,.lrow,.prow,.set-seg .o,.switch,.btn-play,.btn-wl,.cw .body .go{cursor:pointer}
+  #appBody{animation:none}
+  .page{animation:fade .28s ease}
+  @keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+  .page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap}
+  .page-head .h{font-size:24px;font-weight:800;letter-spacing:-.6px}
+  .page-head .s{color:var(--muted);font-size:13.5px;margin-top:3px}
+  .count{font-size:12px;color:var(--muted);background:rgba(255,255,255,.05);border:1px solid var(--line-2);
+    padding:5px 12px;border-radius:100px;font-weight:500}
 
-        .reveal { opacity: 0; transform: translateY(28px); transition: opacity .8s cubic-bezier(.16,1,.3,1), transform .8s cubic-bezier(.16,1,.3,1); }
-        .reveal.on { opacity: 1; transform: none; }
+  /* toolbar: search + sort/filter */
+  .toolbar{display:flex;gap:10px;margin-top:18px;flex-wrap:wrap}
+  .searchbar{flex:1;min-width:200px;display:flex;align-items:center;gap:10px;padding:11px 14px;
+    background:var(--bg);border:1px solid var(--line-2);border-radius:12px}
+  .searchbar svg{width:17px;height:17px;fill:var(--muted);flex:none}
+  .searchbar input{flex:1;background:none;border:none;outline:none;color:var(--text);font-family:var(--font);font-size:13.5px}
+  .searchbar input::placeholder{color:var(--muted)}
+  .tbtn{display:flex;align-items:center;gap:7px;padding:0 15px;border-radius:12px;font-size:13px;font-weight:600;
+    color:var(--text);background:rgba(255,255,255,.05);border:1px solid var(--line-2)}
+  .tbtn svg{width:16px;height:16px;fill:currentColor}
+  .tbtn:hover{background:rgba(255,255,255,.09)}
 
-        @media (max-width: 960px) {
-            .hero { grid-template-columns: 1fr; text-align: center; gap: 40px; padding: 56px 0 80px; min-height: auto; }
-            .hero-left { align-items: center; }
-            .hero-right { order: -1; }
-            .hero-sub { max-width: 100%; }
-            .install-grid { grid-template-columns: 1fr; gap: 44px; }
-            .priv { flex-direction: column; align-items: center; text-align: center; }
-        }
-        @media (max-width: 640px) {
-            .wrap { padding: 0 16px; }
-            nav { padding: 14px 0; }
-            .nav-gh { display: none; }
-            .hero-h1 { font-size: 38px; }
-            .winbox { width: 100%; }
-            .btn-dl { width: 100%; }
-            .dl-meta { justify-content: center; }
-            .feat-grid { grid-template-columns: 1fr; }
-            .steps::before { left: 14px; }
-            .step-n { width: 36px; height: 36px; font-size: 14px; }
-            #features, .install-wrap { padding: 56px 0; }
-            .sec-hd h2 { font-size: 28px; }
-            .install-hd h2 { font-size: 26px; }
-            .thumbs { grid-template-columns: repeat(4,1fr); }
-        }
-        @media (max-width: 400px) {
-            .hero-h1 { font-size: 32px; }
-        }
+  /* drive chips */
+  .drives{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
+  .drive{display:flex;align-items:center;gap:7px;padding:7px 14px;border-radius:100px;font-size:12.5px;
+    font-weight:600;color:var(--muted);background:rgba(255,255,255,.05);border:1px solid var(--line-2)}
+  .drive svg{width:14px;height:14px;fill:currentColor}
+  .drive.on{background:rgba(30,159,224,.15);border-color:rgba(30,159,224,.5);color:var(--azure-light)}
 
-        @media (prefers-reduced-motion: reduce) {
-            *, *::before, *::after {
-                animation-duration: .001ms !important; animation-iteration-count: 1 !important;
-                transition-duration: .001ms !important; scroll-behavior: auto !important;
-            }
-            #particles { display: none; }
-            #glow { display: none; }
-            .cursor { display: none; }
-            .reveal { opacity: 1 !important; transform: none !important; }
-            .winbox { transform: rotateX(4deg) rotateY(-10deg) !important; }
-        }
-    </style>
+  /* video grid + card */
+  .vgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:18px}
+  .vc{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--surface);transition:.18s}
+  .vc:hover{transform:translateY(-3px);border-color:rgba(30,159,224,.45);
+    box-shadow:0 16px 34px -18px rgba(30,159,224,.4)}
+  .vc .th{height:120px;position:relative;display:grid;place-items:center}
+  .vc .th .pl{width:38px;height:38px;border-radius:50%;background:rgba(0,0,0,.45);display:grid;place-items:center;
+    backdrop-filter:blur(4px);transition:.18s}
+  .vc:hover .th .pl{background:var(--azure);transform:scale(1.08)}
+  .vc .th .pl svg{width:18px;height:18px;fill:#fff}
+  .vc .th .dur{position:absolute;right:8px;bottom:8px;font-size:10.5px;font-weight:600;color:#fff;
+    background:rgba(0,0,0,.7);padding:2px 7px;border-radius:6px}
+  .vc .th .src{position:absolute;top:8px;left:8px;font-size:9.5px;font-weight:600;padding:3px 8px;border-radius:100px;
+    background:rgba(0,0,0,.6);color:#fff;display:flex;align-items:center;gap:4px}
+  .vc .th .src svg{width:10px;height:10px;fill:currentColor}
+  .vc .th .fav{position:absolute;top:8px;right:8px;width:22px;height:22px;border-radius:50%;
+    background:rgba(0,0,0,.5);display:grid;place-items:center}
+  .vc .th .fav svg{width:12px;height:12px;fill:#ff5f7a}
+  .vc .th .bar{position:absolute;left:0;right:0;bottom:0;height:4px;background:rgba(0,0,0,.4)}
+  .vc .th .bar i{display:block;height:100%;background:var(--azure)}
+  .vc .b{padding:12px}
+  .vc .b .n{font-size:12.5px;font-weight:600;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;
+    -webkit-box-orient:vertical;overflow:hidden}
+  .vc .b .m{font-size:11px;color:var(--muted);margin-top:5px}
+
+  /* history / generic list rows */
+  .list{margin-top:18px;display:flex;flex-direction:column;gap:10px}
+  .lrow{display:flex;align-items:center;gap:14px;padding:10px;border:1px solid var(--line);border-radius:14px;
+    background:var(--surface);transition:.15s}
+  .lrow:hover{border-color:rgba(30,159,224,.4);background:rgba(30,159,224,.04)}
+  .lrow .th{width:112px;height:64px;border-radius:9px;flex:none;position:relative;display:grid;place-items:center}
+  .lrow .th .pl{width:30px;height:30px;border-radius:50%;background:rgba(0,0,0,.45);display:grid;place-items:center}
+  .lrow .th .pl svg{width:15px;height:15px;fill:#fff}
+  .lrow .th .bar{position:absolute;left:0;right:0;bottom:0;height:3px;background:rgba(0,0,0,.4)}
+  .lrow .th .bar i{display:block;height:100%;background:var(--azure)}
+  .lrow .info{flex:1;min-width:0}
+  .lrow .info .n{font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .lrow .info .m{font-size:11.5px;color:var(--muted);margin-top:3px;display:flex;align-items:center;gap:8px}
+  .badge-src{font-size:9.5px;font-weight:700;padding:2px 7px;border-radius:100px;background:rgba(30,159,224,.15);
+    color:var(--azure-light);letter-spacing:.3px}
+
+  /* playlist rows */
+  .prow{display:flex;align-items:center;gap:14px;padding:14px;border:1px solid var(--line);border-radius:14px;
+    background:var(--surface);transition:.15s}
+  .prow:hover{border-color:rgba(30,159,224,.4);background:rgba(30,159,224,.04)}
+  .prow .pic{width:52px;height:52px;border-radius:11px;flex:none;display:grid;place-items:center}
+  .prow .pic svg{width:24px;height:24px;fill:#fff}
+  .prow .info{flex:1}
+  .prow .info .n{font-size:14px;font-weight:600}
+  .prow .info .m{font-size:12px;color:var(--muted);margin-top:2px}
+  .prow .chev{color:var(--muted)}.prow .chev svg{width:18px;height:18px;fill:currentColor}
+
+  /* settings */
+  .set-sec{margin-top:20px;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:20px 22px}
+  .set-sec .st{font-size:12px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:var(--azure)}
+  .set-seg{display:inline-flex;gap:6px;margin-top:14px;padding:5px;border-radius:14px;
+    background:rgba(255,255,255,.04);border:1px solid var(--line-2)}
+  .set-seg .o{padding:9px 20px;border-radius:10px;font-size:13px;font-weight:600;color:var(--muted)}
+  .set-seg .o.on{background:var(--azure);color:#fff}
+  .set-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 0;border-top:1px solid var(--line)}
+  .set-row:first-of-type{border-top:none}
+  .set-row .lbl{font-size:14px;font-weight:500}
+  .set-row .sub{font-size:12px;color:var(--muted);margin-top:2px}
+  .switch{width:44px;height:25px;border-radius:100px;background:rgba(255,255,255,.14);position:relative;
+    transition:.2s;flex:none}
+  .switch::after{content:"";position:absolute;top:3px;left:3px;width:19px;height:19px;border-radius:50%;
+    background:#fff;transition:.2s}
+  .switch.on{background:var(--azure)}
+  .switch.on::after{left:22px}
+
+  /* empty state */
+  .empty{margin-top:40px;text-align:center;padding:40px 20px}
+  .empty svg{width:52px;height:52px;fill:var(--muted);opacity:.4}
+  .empty .n{font-size:16px;font-weight:600;margin-top:16px}
+  .empty .d{font-size:13px;color:var(--muted);margin-top:6px}
+
+  /* toast when a demo action fires */
+  .toast{position:absolute;left:50%;bottom:20px;transform:translateX(-50%) translateY(20px);
+    background:var(--azure);color:#fff;padding:11px 20px;border-radius:12px;font-size:13px;font-weight:600;
+    box-shadow:0 10px 30px rgba(30,159,224,.5);opacity:0;pointer-events:none;transition:.25s;z-index:5;
+    display:flex;align-items:center;gap:9px;white-space:nowrap}
+  .toast svg{width:17px;height:17px;fill:#fff}
+  .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+  .window{position:relative}
+
+  @media(max-width:720px){.vgrid{grid-template-columns:repeat(2,1fr)}}
+
+  /* ---------- Features ---------- */
+  section.feat{position:relative;z-index:1;padding:110px 0 40px}
+  .sec-eyebrow{text-align:center;font-size:13px;font-weight:700;letter-spacing:1.5px;
+    text-transform:uppercase;color:var(--azure)}
+  .sec-title{text-align:center;font-size:clamp(28px,4vw,44px);font-weight:800;letter-spacing:-1px;margin-top:12px}
+  .sec-desc{text-align:center;color:var(--muted);max-width:50ch;margin:16px auto 0;font-size:16px}
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:52px}
+  .f{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:26px;
+    transition:.2s}
+  .f:hover{border-color:rgba(30,159,224,.4);transform:translateY(-3px);
+    box-shadow:0 18px 40px -20px rgba(30,159,224,.35)}
+  .f .ficon{width:46px;height:46px;border-radius:12px;display:grid;place-items:center;
+    background:rgba(30,159,224,.12);margin-bottom:18px}
+  .f .ficon svg{width:23px;height:23px;fill:var(--azure)}
+  .f h3{font-size:17px;font-weight:700;letter-spacing:-.3px}
+  .f p{font-size:14px;color:var(--muted);margin-top:9px;line-height:1.6}
+  .f.wide{grid-column:span 2}
+
+  /* ---------- Download band ---------- */
+  section.dl{position:relative;z-index:1;padding:70px 0 40px}
+  .dlband{background:linear-gradient(135deg,rgba(30,159,224,.14),rgba(91,199,240,.05));
+    border:1px solid rgba(30,159,224,.28);border-radius:26px;padding:56px 40px;text-align:center;
+    position:relative;overflow:hidden}
+  .dlband::before{content:"";position:absolute;top:-120px;left:50%;transform:translateX(-50%);
+    width:500px;height:300px;background:radial-gradient(circle,rgba(30,159,224,.3),transparent 65%);filter:blur(20px)}
+  .dlband > *{position:relative}
+  .dlband h2{font-size:clamp(26px,4vw,40px);font-weight:900;letter-spacing:-1px}
+  .dlband p{color:var(--muted);margin-top:14px;font-size:16px}
+  .dlband .cta{margin-top:30px}
+  .stepnote{margin-top:22px;font-size:13px;color:var(--muted)}
+
+  /* ---------- Footer ---------- */
+  footer{position:relative;z-index:1;border-top:1px solid var(--line);margin-top:70px;padding:34px 0}
+  .foot{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px}
+  .foot .brand{font-size:16px}
+  .foot .links{display:flex;gap:24px;font-size:13.5px;color:var(--muted)}
+  .foot .links a:hover{color:var(--text)}
+  .copy{font-size:12.5px;color:var(--muted);margin-top:18px}
+
+  @media(max-width:860px){
+    .grid{grid-template-columns:1fr}
+    .f.wide{grid-column:span 1}
+    .nav-links{display:none}
+    .appnav{gap:14px}
+    .tabs .tab:nth-child(n+5){display:none}
+  }
+  @media(max-width:560px){
+    .appbody{padding:18px}
+    .btn-wl span,.btn-play span{display:none}
+    .meta{gap:12px;font-size:12px}
+  }
+</style>
 </head>
 <body>
+<div class="glow"></div>
 
-<div id="ambient"><canvas id="particles"></canvas></div>
-<div id="glow"></div>
-
-<div class="wrap">
-
-    <nav>
-        <div class="logo">
-            <div class="logo-box">
-                <svg viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-            </div>
-            <span class="logo-text">Vi<em>Stream</em></span>
-        </div>
-        <a href="https://github.com/devesh-386/Vistream" target="_blank" rel="noopener" class="nav-gh">
-            <svg viewBox="0 0 24 24"><path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"/></svg>
-            View on GitHub
-        </a>
+<!-- ============ SITE NAV ============ -->
+<header class="site">
+  <div class="site-inner">
+    <a href="#" class="brand">
+      <span class="mark"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></span>
+      <span class="name">ViStream</span>
+    </a>
+    <nav class="nav-links">
+      <a href="#features">Features</a>
+      <a href="#download">Download</a>
+      <a href="https://github.com/devesh-386/Vistream" target="_blank" rel="noopener">GitHub</a>
     </nav>
+    <a href="/api/download" class="btn btn-primary">
+      <svg viewBox="0 0 24 24" fill="#fff"><path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z"/></svg>
+      Download
+    </a>
+  </div>
+</header>
 
-    <section class="hero">
-        <div class="hero-left reveal on">
-            <div class="badge">
-                <svg viewBox="0 0 24 24"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
-                Free · Windows desktop app
-            </div>
-
-            <h1 class="hero-h1">
-                One player for <span class="grad" id="tw">every video</span><span class="cursor"></span>
-            </h1>
-
-            <p class="hero-sub">Play local files or stream from YouTube, Instagram, Facebook, Vimeo, and more — one clean player, with favorites, watch later, and resume built in.</p>
-
-            <div class="cta-wrap" id="download">
-                <a href="/api/download" class="btn-dl" id="dl-btn" download="ViStream-v1.0.0-windows.zip">
-                    <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                    Download for Windows
-                </a>
-                <p class="dl-meta">Free <span>•</span> Windows 10/11 <span>•</span> ~50 MB <span>•</span> No installer needed</p>
-            </div>
-        </div>
-
-        <div class="hero-right reveal on">
-            <div class="winbox" id="winbox">
-                <div class="win-bar">
-                    <div class="win-dots"><span></span><span></span><span></span></div>
-                    <div class="win-title">ViStream</div>
-                    <div style="width:40px"></div>
-                </div>
-                <div class="win-body">
-                    <div class="player-frame">
-                        <div class="play-glow"><svg viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"/></svg></div>
-                        <div class="prog-bar"><div class="prog-fill"></div></div>
-                    </div>
-                    <div class="shelf-row">
-                        <div class="shelf-lbl">Continue Watching</div>
-                        <div class="thumbs">
-                            <div class="thumb"></div><div class="thumb"></div><div class="thumb"></div><div class="thumb"></div>
-                        </div>
-                    </div>
-                    <div class="tag-row">
-                        <span class="tag">Local Files</span>
-                        <span class="tag">YouTube</span>
-                        <span class="tag">Instagram</span>
-                        <span class="tag">Vimeo</span>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </section>
-
-    <section id="features">
-        <div class="sec-hd reveal">
-            <h2>What it does</h2>
-            <p>Everything you need to organize and watch your videos, in one desktop app.</p>
-        </div>
-        <div class="feat-grid">
-            <div class="feat-card reveal">
-                <div class="feat-icon">💻</div>
-                <h3>Local Playback</h3>
-                <p>Scans "This PC" and plays any local video file with smooth, native performance powered by mpv.</p>
-            </div>
-            <div class="feat-card reveal" style="transition-delay:.08s">
-                <div class="feat-icon">🌐</div>
-                <h3>Stream Any URL</h3>
-                <p>Paste a link from YouTube, Instagram, Facebook, Vimeo, Dailymotion, or a direct MP4/HLS stream — it just plays.</p>
-            </div>
-            <div class="feat-card reveal" style="transition-delay:.16s">
-                <div class="feat-icon">⭐</div>
-                <h3>Favorites &amp; Watch Later</h3>
-                <p>Save any local or network video to Favorites or Watch Later. Works the same for files and URLs.</p>
-            </div>
-            <div class="feat-card reveal" style="transition-delay:.24s">
-                <div class="feat-icon">⏱️</div>
-                <h3>Continue Watching</h3>
-                <p>Playback position is saved automatically. Close the app and pick up exactly where you left off.</p>
-            </div>
-            <div class="feat-card reveal" style="transition-delay:.32s">
-                <div class="feat-icon">🕘</div>
-                <h3>Recently Played</h3>
-                <p>Full watch history with a Network filter to separate streamed videos from local files.</p>
-            </div>
-            <div class="feat-card reveal" style="transition-delay:.40s">
-                <div class="feat-icon">🖼️</div>
-                <h3>Picture-in-Picture</h3>
-                <p>Pop the player into a floating mini-window so you can keep watching while working in other apps.</p>
-            </div>
-        </div>
-    </section>
-
-</div>
-
-<div class="install-wrap">
-    <div class="wrap">
-        <div class="install-grid">
-            <div class="reveal">
-                <div class="install-hd">
-                    <h2>How to install</h2>
-                    <p>Up and running in under a minute.</p>
-                </div>
-                <div class="steps">
-                    <div class="step">
-                        <div class="step-n">1</div>
-                        <div class="step-body">
-                            <h4>Download the ZIP</h4>
-                            <p>Tap <strong>Download for Windows</strong> above to get the latest release.</p>
-                        </div>
-                    </div>
-                    <div class="step">
-                        <div class="step-n">2</div>
-                        <div class="step-body">
-                            <h4>Extract it</h4>
-                            <p>Right-click the downloaded ZIP and choose <strong>Extract All</strong> to a folder of your choice.</p>
-                        </div>
-                    </div>
-                    <div class="step">
-                        <div class="step-n">3</div>
-                        <div class="step-body">
-                            <h4>Run ViStream</h4>
-                            <p>Open the extracted folder and double-click <code>vistream.exe</code>. Windows may show a SmartScreen prompt — click <strong>More info → Run anyway</strong>.</p>
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            <div class="priv reveal" style="transition-delay:.15s">
-                <div class="priv-icon">
-                    <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-                </div>
-                <div class="priv-body">
-                    <h3>Runs entirely on your PC</h3>
-                    <p>ViStream stores your library, favorites, and history in a local SQLite database on your machine. Nothing is uploaded to a server — your watch history stays yours.</p>
-                </div>
-            </div>
-        </div>
+<!-- ============ HERO ============ -->
+<section class="hero">
+  <div class="wrap">
+    <span class="eyebrow"><span class="dot"></span> Free · Open source · Windows 10 &amp; 11</span>
+    <h1>One player for <span class="grad">local &amp; online</span> video.</h1>
+    <p class="sub">ViStream plays the videos already on your PC and streams straight from YouTube, Instagram, Facebook &amp; more — in one clean, fast desktop app. No ads, no accounts.</p>
+    <div class="cta">
+      <a href="/api/download" class="btn btn-primary btn-xl">
+        <svg viewBox="0 0 24 24" fill="#fff"><path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z"/></svg>
+        Download for Windows
+      </a>
+      <a href="https://github.com/devesh-386/Vistream" target="_blank" rel="noopener" class="btn btn-ghost btn-xl">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.5 2 2 6.5 2 12c0 4.4 2.9 8.2 6.8 9.5.5.1.7-.2.7-.5v-1.7c-2.8.6-3.4-1.3-3.4-1.3-.5-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.3 1.1 2.9.8.1-.6.3-1.1.6-1.4-2.2-.3-4.6-1.1-4.6-4.9 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.7 1a9.4 9.4 0 0 1 5 0c1.9-1.3 2.7-1 2.7-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.8-2.4 4.6-4.6 4.9.4.3.7.9.7 1.9v2.8c0 .3.2.6.7.5A10 10 0 0 0 22 12c0-5.5-4.5-10-10-10z"/></svg>
+        View source
+      </a>
     </div>
+    <div class="meta">
+      <span><svg viewBox="0 0 24 24"><path d="M3 5.5L11 4v8H3V5.5zm0 13L11 20v-8H3v6.5zM12 4l9-1.5V12h-9V4zm0 16l9 1.5V12h-9v8z"/></svg> Windows 10 / 11 (x64)</span>
+      <span><b>v1.0.0</b> · .zip build</span>
+      <span>Powered by <b>mpv</b> + <b>yt-dlp</b></span>
+    </div>
+  </div>
+</section>
+
+<!-- ============ APP WINDOW (real UI recreation) ============ -->
+<div class="stage">
+  <div class="window">
+    <!-- OS title bar (Windows) -->
+    <div class="titlebar">
+      <span class="appicon"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></span>
+      <span class="tt">ViStream</span>
+      <div class="winctl">
+        <b><svg viewBox="0 0 12 12"><line x1="2" y1="6" x2="10" y2="6"/></svg></b>
+        <b><svg viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7"/></svg></b>
+        <b class="close"><svg viewBox="0 0 12 12"><line x1="2.5" y1="2.5" x2="9.5" y2="9.5"/><line x1="9.5" y1="2.5" x2="2.5" y2="9.5"/></svg></b>
+      </div>
+    </div>
+
+    <!-- app top nav -->
+    <div class="appnav">
+      <div class="applogo">
+        <svg viewBox="0 0 24 24"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1E9FE0"/><stop offset="1" stop-color="#5BC7F0"/></linearGradient></defs><path fill="url(#lg)" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM10 8l6 4-6 4V8z"/></svg>
+        <span>ViStream</span>
+      </div>
+      <div class="tabs" id="navTabs">
+        <div class="tab active" data-p="home"><svg viewBox="0 0 24 24"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg> Home</div>
+        <div class="tab" data-p="favorites"><svg viewBox="0 0 24 24"><path d="M12 21l-1.4-1.3C5.4 15 2 11.9 2 8.1 2 5.4 4.1 3.3 6.8 3.3c1.5 0 3 .7 3.9 1.8.9-1.1 2.4-1.8 3.9-1.8C17.9 3.3 20 5.4 20 8.1c0 3.8-3.4 6.9-8.6 11.6L12 21z"/></svg> Favorites</div>
+        <div class="tab" data-p="history"><svg viewBox="0 0 24 24"><path d="M13 3a9 9 0 0 0-9 9H1l4 4 4-4H6a7 7 0 1 1 7 7c-1.9 0-3.6-.8-4.9-2l-1.4 1.4A9 9 0 1 0 13 3zm-1 5v5l4 2 .8-1.3-3.3-2V8z"/></svg> History</div>
+        <div class="tab" data-p="watchlater"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 5h-2v6l5 3 1-1.6-4-2.4z"/></svg> Watch Later</div>
+        <div class="tab" data-p="playlists"><svg viewBox="0 0 24 24"><path d="M3 10h12v2H3v-2zm0-4h12v2H3V6zm0 8h8v2H3v-2zm13-1v8l6-4z"/></svg> Playlists</div>
+        <div class="tab" data-p="settings"><svg viewBox="0 0 24 24"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zm8.4 4l1.5-1.2-1.5-2.6-1.8.6a6.9 6.9 0 0 0-1.7-1l-.3-1.9h-3l-.3 1.9c-.6.2-1.2.6-1.7 1l-1.8-.6L6 10.8 7.6 12 6 13.2l1.5 2.6 1.8-.6c.5.4 1.1.8 1.7 1l.3 1.9h3l.3-1.9c.6-.2 1.2-.6 1.7-1l1.8.6 1.5-2.6L20.4 12z"/></svg> Settings</div>
+      </div>
+      <div class="refresh" id="refreshBtn" title="Refresh"><svg viewBox="0 0 24 24"><path d="M17.6 6.4A8 8 0 1 0 20 12h-2a6 6 0 1 1-1.8-4.2L13 11h7V4z"/></svg></div>
+    </div>
+
+    <!-- app body (rendered by JS — interactive demo) -->
+    <div class="appbody" id="appBody"></div>
+  </div>
 </div>
 
-<div class="wrap">
-    <footer>
-        <div class="logo foot-logo">
-            <div class="logo-box" style="width:28px;height:28px;border-radius:8px">
-                <svg viewBox="0 0 24 24" style="width:16px;height:16px;fill:none;stroke:#fff;stroke-width:2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-            </div>
-            <span class="logo-text" style="font-size:18px">Vi<em>Stream</em></span>
-        </div>
-        <div class="foot-links">
-            <a href="#download">
-                <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                Download
-            </a>
-            <a href="https://github.com/devesh-386/Vistream" target="_blank" rel="noopener">
-                <svg viewBox="0 0 24 24"><path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"/></svg>
-                Source
-            </a>
-        </div>
-        <p class="foot-credit">Made by Devesh · Free forever</p>
-    </footer>
-</div>
+<!-- ============ FEATURES ============ -->
+<section class="feat" id="features">
+  <div class="wrap">
+    <div class="sec-eyebrow">Everything in one window</div>
+    <h2 class="sec-title">Built for how you actually watch</h2>
+    <p class="sec-desc">Your files and the whole web, in a single native player — not a browser tab and a media player fighting for space.</p>
+
+    <div class="grid">
+      <div class="f wide">
+        <div class="ficon"><svg viewBox="0 0 24 24"><path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></svg></div>
+        <h3>Your local library, auto-organized</h3>
+        <p>ViStream scans your drives and folders and lays every video out in a clean grid with thumbnails, duration, resolution and size — mp4, mkv, avi, mov, webm, flv and wmv all supported out of the box.</p>
+      </div>
+      <div class="f">
+        <div class="ficon"><svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm6.9 6h-3a15.5 15.5 0 0 0-1.3-3.4A8 8 0 0 1 18.9 8zM12 4c.8 1.2 1.5 2.5 1.9 4h-3.8c.4-1.5 1.1-2.8 1.9-4z"/></svg></div>
+        <h3>Stream from anywhere</h3>
+        <p>Paste a link from YouTube, Instagram, Facebook, Vimeo or Dailymotion — or any direct URL — and press play. No downloads, no browser.</p>
+      </div>
+      <div class="f">
+        <div class="ficon"><svg viewBox="0 0 24 24"><path d="M13 3a9 9 0 0 0-9 9H1l4 4 4-4H6a7 7 0 1 1 7 7c-1.9 0-3.6-.8-4.9-2l-1.4 1.4A9 9 0 1 0 13 3zm-1 5v5l4 2 .8-1.3-3.3-2V8z"/></svg></div>
+        <h3>Resume &amp; Continue Watching</h3>
+        <p>Every video remembers where you stopped. Jump back into local files or online streams from exactly where you left off.</p>
+      </div>
+      <div class="f">
+        <div class="ficon"><svg viewBox="0 0 24 24"><path d="M12 21l-1.4-1.3C5.4 15 2 11.9 2 8.1 2 5.4 4.1 3.3 6.8 3.3c1.5 0 3 .7 3.9 1.8.9-1.1 2.4-1.8 3.9-1.8C17.9 3.3 20 5.4 20 8.1c0 3.8-3.4 6.9-8.6 11.6z"/></svg></div>
+        <h3>Favorites, Watch Later &amp; Playlists</h3>
+        <p>Save anything for later, star what you love, and build playlists — including full YouTube playlist import.</p>
+      </div>
+      <div class="f wide">
+        <div class="ficon"><svg viewBox="0 0 24 24"><path d="M4 6h16v12H4zM2 4v16h20V4zm7 4v8l6-4z"/></svg></div>
+        <h3>A real playback engine — mpv + yt-dlp</h3>
+        <p>Under the clean UI sits <b>media_kit</b> on top of <b>mpv</b> and <b>yt-dlp</b>: smooth hardware-accelerated playback, wide format support, keyboard shortcuts, and light &amp; dark themes that follow your system.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ DOWNLOAD ============ -->
+<section class="dl" id="download">
+  <div class="wrap">
+    <div class="dlband">
+      <h2>Get ViStream for Windows</h2>
+      <p>Free forever. One <b>.zip</b>, unzip it, run <b>vistream.exe</b> — no installer, no sign-up.</p>
+      <div class="cta">
+        <a href="/api/download" class="btn btn-primary btn-xl">
+          <svg viewBox="0 0 24 24" fill="#fff"><path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z"/></svg>
+          Download ViStream v1.0.0
+        </a>
+        <a href="https://github.com/devesh-386/Vistream/releases" target="_blank" rel="noopener" class="btn btn-ghost btn-xl">All releases</a>
+      </div>
+      <div class="stepnote">Windows 10 / 11 · 64-bit · Download → unzip → run vistream.exe</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ FOOTER ============ -->
+<footer>
+  <div class="wrap">
+    <div class="foot">
+      <a href="#" class="brand">
+        <span class="mark"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></span>
+        <span class="name">ViStream</span>
+      </a>
+      <div class="links">
+        <a href="#features">Features</a>
+        <a href="#download">Download</a>
+        <a href="https://github.com/devesh-386/Vistream" target="_blank" rel="noopener">GitHub</a>
+      </div>
+    </div>
+    <div class="copy">© 2026 ViStream · A modern desktop video player built with Flutter · Open source.</div>
+  </div>
+</footer>
 
 <script>
-const REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+(function(){
+  var IC={
+    play:'<svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>',
+    folder:'<svg viewBox="0 0 24 24"><path d="M10 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"/></svg>',
+    globe:'<svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm6.9 6h-3a15.5 15.5 0 0 0-1.3-3.4A8 8 0 0 1 18.9 8zM12 4c.8 1.2 1.5 2.5 1.9 4h-3.8c.4-1.5 1.1-2.8 1.9-4zM4.3 14a7.8 7.8 0 0 1 0-4h3.4a16.6 16.6 0 0 0 0 4H4.3zm.8 2h3a15.5 15.5 0 0 0 1.3 3.4A8 8 0 0 1 5.1 16zm3-8h-3a8 8 0 0 1 4.3-3.4A15.5 15.5 0 0 0 8.1 8zM12 20c-.8-1.2-1.5-2.5-1.9-4h3.8c-.4 1.5-1.1 2.8-1.9 4zm2.3-6H9.7a14.7 14.7 0 0 1 0-4h4.6a14.7 14.7 0 0 1 0 4zm.6 5.4c.6-1.1 1-2.2 1.3-3.4h3a8 8 0 0 1-4.3 3.4zM16.4 14a16.6 16.6 0 0 0 0-4h3.4a7.8 7.8 0 0 1 0 4h-3.4z"/></svg>',
+    heart:'<svg viewBox="0 0 24 24"><path d="M12 21l-1.4-1.3C5.4 15 2 11.9 2 8.1 2 5.4 4.1 3.3 6.8 3.3c1.5 0 3 .7 3.9 1.8.9-1.1 2.4-1.8 3.9-1.8C17.9 3.3 20 5.4 20 8.1c0 3.8-3.4 6.9-8.6 11.6L12 21z"/></svg>',
+    clock:'<svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm1 5h-2v6l5 3 1-1.6-4-2.4z"/></svg>',
+    list:'<svg viewBox="0 0 24 24"><path d="M3 10h12v2H3v-2zm0-4h12v2H3V6zm0 8h8v2H3v-2zm13-1v8l6-4z"/></svg>',
+    hist:'<svg viewBox="0 0 24 24"><path d="M13 3a9 9 0 0 0-9 9H1l4 4 4-4H6a7 7 0 1 1 7 7c-1.9 0-3.6-.8-4.9-2l-1.4 1.4A9 9 0 1 0 13 3zm-1 5v5l4 2 .8-1.3-3.3-2V8z"/></svg>',
+    sort:'<svg viewBox="0 0 24 24"><path d="M3 18h6v-2H3v2zM3 6v2h18V6H3zm0 7h12v-2H3v2z"/></svg>',
+    filter:'<svg viewBox="0 0 24 24"><path d="M10 18h4v-2h-4v2zM3 6v2h18V6H3zm3 7h12v-2H6v2z"/></svg>',
+    search:'<svg viewBox="0 0 24 24"><path d="M15.5 14h-.8l-.3-.3a6.5 6.5 0 1 0-.7.7l.3.3v.8l5 5 1.5-1.5-5-5zm-6 0A4.5 4.5 0 1 1 14 9.5 4.5 4.5 0 0 1 9.5 14z"/></svg>',
+    drive:'<svg viewBox="0 0 24 24"><path d="M6 2h12a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm0 12v6h12v-6H6zm2 2h4v2H8v-2z"/></svg>',
+    chev:'<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>',
+    check:'<svg viewBox="0 0 24 24"><path d="M9 16.2l-3.5-3.5L4 14.2 9 19.2 20 8.2l-1.5-1.5z"/></svg>',
+    link:'<svg viewBox="0 0 24 24"><path d="M3.9 12a3.1 3.1 0 0 1 3.1-3.1h4V7H7a5 5 0 0 0 0 10h4v-1.9H7A3.1 3.1 0 0 1 3.9 12zM8 13h8v-2H8v2zm9-6h-4v1.9h4a3.1 3.1 0 0 1 0 6.2h-4V17h4a5 5 0 0 0 0-10z"/></svg>',
+    youtube:'<svg viewBox="0 0 24 24"><path d="M10 15l5-3-5-3v6z"/></svg>',
+    instagram:'<svg viewBox="0 0 24 24"><path d="M17.4 8a1.2 1.2 0 1 0 0-2.4 1.2 1.2 0 0 0 0 2.4zM12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10z"/></svg>',
+    facebook:'<svg viewBox="0 0 24 24"><path d="M22 12a10 10 0 1 0-11.6 9.9v-7H7.9V12h2.5V9.8c0-2.5 1.5-3.9 3.8-3.9 1.1 0 2.2.2 2.2.2v2.5h-1.3c-1.2 0-1.6.8-1.6 1.6V12h2.8l-.4 2.9h-2.3v7A10 10 0 0 0 22 12z"/></svg>'
+  };
+  var G=['linear-gradient(135deg,#123a52,#0a1622)','linear-gradient(135deg,#1a2a3d,#0d1b12)','linear-gradient(135deg,#2a1d3d,#0a1420)','linear-gradient(135deg,#0e3a3a,#0a1620)','linear-gradient(135deg,#3a2418,#160f0a)','linear-gradient(135deg,#1c2f4a,#0a1018)'];
+  function srcIcon(s){return IC[(s||'').toLowerCase()]||'';}
 
-let cx = window.innerWidth / 2, cy = window.innerHeight / 2;
-const winbox = document.getElementById('winbox');
-let tick = false;
+  // ---- demo data ----
+  var LOCAL=[
+    {name:'Interstellar — Docking Scene 4K.mkv',meta:'2:47:12 · 3840×2160 · 8.4 GB',dur:'2:47:12',prog:38},
+    {name:'Blender Demo — Spring.mp4',meta:'8:24 · 1920×1080 · 240 MB',dur:'8:24'},
+    {name:'Family Trip 2025.mov',meta:'14:02 · 1920×1080 · 1.2 GB',dur:'14:02'},
+    {name:'Lecture 07 — Neural Nets.mp4',meta:'52:19 · 1280×720 · 610 MB',dur:'52:19',prog:71},
+    {name:'Drone Footage — Coastline.mp4',meta:'3:56 · 3840×2160 · 940 MB',dur:'3:56'},
+    {name:'Game Highlights.webm',meta:'6:11 · 1920×1080 · 180 MB',dur:'6:11'}
+  ];
+  var FAVS=[
+    {name:'Interstellar — Docking Scene 4K.mkv',meta:'2:47:12 · Local',dur:'2:47:12',fav:1},
+    {name:'Building a Flutter Desktop App',meta:'YouTube · 48:30',dur:'48:30',src:'YouTube',fav:1},
+    {name:'Drone Footage — Coastline.mp4',meta:'3:56 · Local',dur:'3:56',fav:1},
+    {name:'Lo-fi beats to code to',meta:'YouTube · live',src:'YouTube',fav:1}
+  ];
+  var WATCH=[
+    {name:'How mpv renders video — deep dive',meta:'YouTube · 22:14',dur:'22:14',src:'YouTube'},
+    {name:'Weekend travel reel · Manali',meta:'Instagram',src:'Instagram'},
+    {name:'React vs Flutter for desktop',meta:'YouTube · 17:02',dur:'17:02',src:'YouTube'}
+  ];
+  var HISTORY=[
+    {name:'Building a Flutter Desktop App from Scratch',when:'Watched 2 hours ago',prog:64,src:'YouTube'},
+    {name:'Interstellar — Docking Scene 4K.mkv',when:'Watched yesterday',prog:38,src:'Local'},
+    {name:'Weekend travel reel · Manali',when:'Watched 5 min ago',prog:81,src:'Instagram'},
+    {name:'Lecture 07 — Neural Nets.mp4',when:'Watched 3 days ago',prog:100,src:'Local'},
+    {name:'Match Highlights — Final',when:'Watched last week',prog:100,src:'Facebook'}
+  ];
+  var PLAYLISTS=[
+    {name:'Chill Mix',count:'12 videos',mixed:1},
+    {name:'Workout',count:'8 videos'},
+    {name:'YouTube Import — Lo-fi',count:'25 videos',src:'YouTube'},
+    {name:'Watch on weekend',count:'5 videos'}
+  ];
 
-function track(x, y) {
-    cx = x; cy = y;
-    if (tick) return;
-    tick = true;
-    requestAnimationFrame(() => {
-        document.documentElement.style.setProperty('--mouse-x', cx + 'px');
-        document.documentElement.style.setProperty('--mouse-y', cy + 'px');
-        if (!REDUCED) {
-            const rx = ((cy - window.innerHeight/2) / (window.innerHeight/2)) * -8;
-            const ry = ((cx - window.innerWidth/2)  / (window.innerWidth/2))  *  12;
-            winbox.style.transform = `rotateX(${rx}deg) rotateY(${ry}deg)`;
-        }
-        tick = false;
-    });
-}
+  // ---- component builders ----
+  function vcard(v,i){
+    return '<div class="vc" data-play="'+v.name+'"><div class="th" style="background:'+G[i%G.length]+'">'+
+      (v.src?'<span class="src">'+srcIcon(v.src)+' '+v.src+'</span>':'')+
+      (v.fav?'<span class="fav">'+IC.heart+'</span>':'')+
+      '<span class="pl">'+IC.play+'</span>'+
+      (v.dur?'<span class="dur">'+v.dur+'</span>':'')+
+      (v.prog?'<span class="bar"><i style="width:'+v.prog+'%"></i></span>':'')+
+      '</div><div class="b"><div class="n">'+v.name+'</div><div class="m">'+v.meta+'</div></div></div>';
+  }
+  function grid(list){return '<div class="vgrid">'+list.map(vcard).join('')+'</div>';}
+  function head(h,s,count){
+    return '<div class="page-head"><div><div class="h">'+h+'</div><div class="s">'+s+'</div></div>'+
+      (count!=null?'<span class="count">'+count+'</span>':'')+'</div>';
+  }
+  function lrow(v,i){
+    return '<div class="lrow" data-play="'+v.name+'"><div class="th" style="background:'+G[i%G.length]+'">'+
+      '<span class="pl">'+IC.play+'</span>'+(v.prog?'<span class="bar"><i style="width:'+v.prog+'%"></i></span>':'')+'</div>'+
+      '<div class="info"><div class="n">'+v.name+'</div><div class="m">'+
+      (v.src?'<span class="badge-src">'+v.src+'</span>':'')+'<span>'+v.when+'</span>'+
+      (v.prog===100?'<span>· Completed</span>':'')+'</div></div>'+IC.play.replace('viewBox','style="width:16px;height:16px;fill:var(--muted)" viewBox')+'</div>';
+  }
+  function cwRow(){
+    var cw=[
+      {name:'Building a Flutter Desktop App from Scratch',m:'Watched 2 hours ago',src:'YouTube',prog:64,g:0},
+      {name:'Interstellar — Docking Scene 4K.mkv',m:'2:47:12 · 3840×2160 · 8.4 GB',prog:38,g:1},
+      {name:'Weekend travel reel · Manali',m:'Watched 5 min ago',src:'Instagram',prog:81,g:2}
+    ];
+    return '<div class="cw-head"><div class="t">Continue Watching</div><div class="d">Pick up where you left off</div></div>'+
+      '<div class="cw-row">'+cw.map(function(v){
+        return '<div class="cw"><div class="thumb" style="background:'+G[v.g]+'">'+
+          (v.src?'<span class="src">'+srcIcon(v.src)+' '+v.src+'</span>':'')+
+          '<div class="pl">'+IC.play+'</div><div class="bar"><i style="width:'+v.prog+'%"></i></div></div>'+
+          '<div class="body"><div class="n">'+v.name+'</div><div class="m">'+v.m+'</div>'+
+          '<div class="go" data-play="'+v.name+'">'+IC.play+' Continue Watching</div></div></div>';
+      }).join('')+'</div>';
+  }
 
-document.addEventListener('mousemove', e => track(e.clientX, e.clientY));
-document.addEventListener('touchmove', e => {
-    if (e.touches.length) track(e.touches[0].clientX, e.touches[0].clientY);
-}, { passive: true });
-document.addEventListener('touchstart', e => {
-    if (e.touches.length) track(e.touches[0].clientX, e.touches[0].clientY);
-}, { passive: true });
+  // ---- online panel (reuses existing card classes) ----
+  function onlinePanel(){
+    return '<div class="card"><div class="card-head"><div class="ico">'+IC.globe+'</div>'+
+      '<div><div class="t">Online Video</div><div class="d">Stream from any supported platform</div></div></div>'+
+      '<div class="urlrow"><div class="urlfield">'+IC.link.replace('viewBox','class="lnk" viewBox')+
+      '<span class="val">https://www.youtube.com/watch?v=dQw4w9WgXcQ</span>'+IC.check.replace('viewBox','class="chk" viewBox')+'</div>'+
+      '<div class="btn-play" data-play="Online video">'+IC.play+'<span>Play</span></div>'+
+      '<div class="btn-wl" data-wl="1">'+IC.clock+'<span>Watch Later</span></div></div>'+
+      '<div class="helper">URL is valid and ready to play</div>'+
+      '<div class="divlbl">Supported Platforms</div><div class="chips">'+
+      '<div class="chip">'+IC.youtube+' YouTube</div><div class="chip">'+IC.instagram+' Instagram</div>'+
+      '<div class="chip">'+IC.facebook+' Facebook</div><div class="chip">'+IC.link+' Open URL</div></div></div>';
+  }
+  function localPanel(){
+    return '<div class="toolbar"><div class="searchbar">'+IC.search+'<input placeholder="Search videos…"></div>'+
+      '<div class="tbtn" data-toast="Sorted by Recently Added">'+IC.sort+' Sort</div>'+
+      '<div class="tbtn" data-toast="Filter applied">'+IC.filter+' Filter</div></div>'+
+      '<div class="drives" id="drives"><div class="drive on" data-d="all">'+IC.drive+' All Drives</div>'+
+      '<div class="drive" data-d="C">'+IC.drive+' C:</div><div class="drive" data-d="D">'+IC.drive+' D:</div>'+
+      '<div class="drive" data-d="E">'+IC.drive+' E:</div></div>'+grid(LOCAL);
+  }
 
-if (!REDUCED) (function() {
-    const canvas = document.getElementById('particles');
-    const ctx = canvas.getContext('2d');
-    const N = Math.round(Math.min(55, Math.max(28, window.innerWidth / 26)));
-    const LINK = window.innerWidth < 640 ? 96 : 120;
-    let particles = [];
+  // ---- state + pages ----
+  var state={page:'home',mode:'online'};
+  function pageHome(){
+    return '<div class="page"><div class="app-h">ViStream</div><div class="app-sub">Manage Local and Online Videos</div>'+
+      '<div class="seg" id="homeSeg"><div class="s'+(state.mode==='local'?' on':'')+'" data-m="local">'+IC.folder+' Local Storage</div>'+
+      '<div class="s'+(state.mode==='online'?' on':'')+'" data-m="online">'+IC.globe+' Online URL</div></div>'+
+      (state.mode==='local'?localPanel():onlinePanel())+cwRow()+'</div>';
+  }
+  function pageFavorites(){
+    return '<div class="page">'+head('Favorites','Videos you’ve starred',FAVS.length)+grid(FAVS)+'</div>';
+  }
+  function pageHistory(){
+    return '<div class="page">'+head('History','Recently played, local and online',HISTORY.length)+
+      '<div class="list">'+HISTORY.map(lrow).join('')+'</div></div>';
+  }
+  function pageWatch(){
+    return '<div class="page">'+head('Watch Later','Saved to watch when you have time',WATCH.length)+grid(WATCH)+'</div>';
+  }
+  function pagePlaylists(){
+    return '<div class="page">'+head('Playlists','Your collections',PLAYLISTS.length)+'<div class="list">'+
+      PLAYLISTS.map(function(p,i){
+        return '<div class="prow" data-toast="Opening ‘'+p.name+'’"><div class="pic" style="background:'+G[i%G.length]+'">'+
+          (p.src?srcIcon(p.src):IC.list)+'</div><div class="info"><div class="n">'+p.name+'</div>'+
+          '<div class="m">'+(p.src?p.src+' · ':'')+p.count+'</div></div><span class="chev">'+IC.chev+'</span></div>';
+      }).join('')+'</div></div>';
+  }
+  function pageSettings(){
+    return '<div class="page">'+head('Settings','Personalize ViStream','')+
+      '<div class="set-sec"><div class="st">Appearance</div>'+
+      '<div class="set-seg" id="themeSeg"><div class="o" data-t="system">System</div>'+
+      '<div class="o" data-t="light">Light</div><div class="o on" data-t="dark">Dark</div></div></div>'+
+      '<div class="set-sec"><div class="st">Playback</div>'+
+      swRow('Auto Resume Playback','Continue where you left off',1)+
+      swRow('Remember Volume','Restore last volume on launch',1)+
+      swRow('Enable Keyboard Shortcuts','Space, arrows, F for fullscreen',1)+
+      swRow('Hardware Acceleration','Use GPU for smoother playback',1)+
+      '</div></div>';
+  }
+  function swRow(lbl,sub,on){
+    return '<div class="set-row"><div><div class="lbl">'+lbl+'</div><div class="sub">'+sub+'</div></div>'+
+      '<div class="switch'+(on?' on':'')+'"></div></div>';
+  }
+  var PAGES={home:pageHome,favorites:pageFavorites,history:pageHistory,watchlater:pageWatch,playlists:pagePlaylists,settings:pageSettings};
 
-    function resize() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
-    window.addEventListener('resize', resize);
-    resize();
+  var body=document.getElementById('appBody');
+  function render(){ body.innerHTML=(PAGES[state.page]||pageHome)(); }
 
-    for (let i = 0; i < N; i++) {
-        particles.push({
-            x: Math.random() * canvas.width, y: Math.random() * canvas.height,
-            vx: (Math.random() - .5) * .45, vy: (Math.random() - .5) * .45,
-            r: Math.random() * 1.4 + .4,
-        });
-    }
+  // ---- toast ----
+  var toastEl;
+  function toast(msg,icon){
+    var win=document.querySelector('.window');
+    if(!toastEl){toastEl=document.createElement('div');toastEl.className='toast';win.appendChild(toastEl);}
+    toastEl.innerHTML=(icon||IC.play)+'<span>'+msg+'</span>';
+    void toastEl.offsetWidth; toastEl.classList.add('show');
+    clearTimeout(toast._t); toast._t=setTimeout(function(){toastEl.classList.remove('show');},1700);
+  }
 
-    function frame() {
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        for (let i = 0; i < N; i++) {
-            const p = particles[i];
-            p.x += p.vx; p.y += p.vy;
-            if (p.x < 0 || p.x > canvas.width)  p.vx *= -1;
-            if (p.y < 0 || p.y > canvas.height) p.vy *= -1;
+  // ---- nav tabs ----
+  var navTabs=document.getElementById('navTabs');
+  navTabs.addEventListener('click',function(e){
+    var t=e.target.closest('.tab'); if(!t)return;
+    [].forEach.call(navTabs.children,function(c){c.classList.remove('active');});
+    t.classList.add('active');
+    state.page=t.getAttribute('data-p'); if(state.page==='home')state.mode='online';
+    render();
+  });
+  document.getElementById('refreshBtn').addEventListener('click',function(){
+    this.style.transition='transform .5s';this.style.transform='rotate(360deg)';
+    var b=this;setTimeout(function(){b.style.transition='none';b.style.transform='none';},520);
+    render(); toast('Refreshed');
+  });
 
-            ctx.beginPath();
-            ctx.arc(p.x, p.y, p.r, 0, Math.PI*2);
-            ctx.fillStyle = 'rgba(99,102,241,.42)';
-            ctx.fill();
+  // ---- delegated interactions inside the app body ----
+  body.addEventListener('click',function(e){
+    var seg=e.target.closest('#homeSeg .s');
+    if(seg){state.mode=seg.getAttribute('data-m');render();return;}
+    var drive=e.target.closest('.drive');
+    if(drive){var box=drive.parentNode;[].forEach.call(box.children,function(c){c.classList.remove('on');});
+      drive.classList.add('on');toast(drive.getAttribute('data-d')==='all'?'Showing all drives':'Filtered to '+drive.getAttribute('data-d'));return;}
+    var themeO=e.target.closest('#themeSeg .o');
+    if(themeO){var ts=themeO.parentNode;[].forEach.call(ts.children,function(c){c.classList.remove('on');});
+      themeO.classList.add('on');toast(themeO.getAttribute('data-t')+' theme');return;}
+    var sw=e.target.closest('.switch');
+    if(sw){sw.classList.toggle('on');return;}
+    var wl=e.target.closest('[data-wl]'); if(wl){toast('Added to Watch Later',IC.check);return;}
+    var tst=e.target.closest('[data-toast]'); if(tst){toast(tst.getAttribute('data-toast'));return;}
+    var play=e.target.closest('[data-play]');
+    if(play){var n=play.getAttribute('data-play');toast('Playing '+(n.length>34?n.slice(0,34)+'…':n));return;}
+  });
 
-            for (let j = i+1; j < N; j++) {
-                const q = particles[j];
-                const dx = p.x - q.x, dy = p.y - q.y;
-                const d = Math.sqrt(dx*dx + dy*dy);
-                if (d < LINK) {
-                    ctx.beginPath();
-                    ctx.strokeStyle = `rgba(99,102,241,${.14 - d/860})`;
-                    ctx.lineWidth = .8;
-                    ctx.moveTo(p.x, p.y);
-                    ctx.lineTo(q.x, q.y);
-                    ctx.stroke();
-                }
-            }
-
-            const mx = cx, my = cy;
-            const dm = Math.sqrt((p.x-mx)**2 + (p.y-my)**2);
-            if (dm < 160) {
-                ctx.beginPath();
-                ctx.strokeStyle = `rgba(99,102,241,${.28 - dm/570})`;
-                ctx.lineWidth = 1.2;
-                ctx.moveTo(p.x, p.y);
-                ctx.lineTo(mx, my);
-                ctx.stroke();
-            }
-        }
-        requestAnimationFrame(frame);
-    }
-    frame();
+  render();
 })();
-
-const dlBtn = document.getElementById('dl-btn');
-if (!REDUCED && window.matchMedia('(hover: hover)').matches) {
-    dlBtn.addEventListener('mousemove', function(e) {
-        const r = this.getBoundingClientRect();
-        const x = e.clientX - r.left - r.width/2;
-        const y = e.clientY - r.top  - r.height/2;
-        this.style.transform = `translate(${x*.18}px, ${y*.18}px) translateY(-4px)`;
-    });
-    dlBtn.addEventListener('mouseleave', function() { this.style.transform = ''; });
-}
-
-const words = ['every video', 'YouTube', 'Instagram', 'your files'];
-const twEl = document.getElementById('tw');
-if (REDUCED) {
-    twEl.textContent = words[0];
-} else {
-    let wi = 0, ci = 0, del = false;
-    (function type() {
-        const w = words[wi];
-        if (del) { twEl.textContent = w.slice(0, --ci); }
-        else      { twEl.textContent = w.slice(0, ++ci); }
-        let spd = del ? 48 : 95;
-        if (!del && ci === w.length) { spd = 2100; del = true; }
-        else if (del && ci === 0)   { del = false; wi = (wi+1) % words.length; spd = 420; }
-        setTimeout(type, spd);
-    })();
-}
-
-if (REDUCED || !('IntersectionObserver' in window)) {
-    document.querySelectorAll('.reveal').forEach(el => el.classList.add('on'));
-} else {
-    const obs = new IntersectionObserver(entries => {
-        entries.forEach(e => { if (e.isIntersecting) { e.target.classList.add('on'); obs.unobserve(e.target); } });
-    }, { threshold: .12, rootMargin: '0px 0px -40px 0px' });
-    document.querySelectorAll('.reveal:not(.on)').forEach(el => obs.observe(el));
-}
 </script>
 </body>
 </html>
